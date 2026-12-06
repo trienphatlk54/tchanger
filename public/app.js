@@ -170,6 +170,33 @@ window.localLogout = async () => {
   location.href = '/';
 };
 
+function renderQuickNav() {
+  const nav = $('quickNav');
+  if (!nav) return;
+  nav.innerHTML = '';
+  for (const [k, s] of appState.slots.entries()) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn sm quick-jump ' + (appState.activeKey === k ? 'is-active' : 'soft');
+    btn.textContent = `${s.label} #${s.deviceId}`;
+    btn.title = `Đi tới ${s.label} (#${s.deviceId})`;
+    btn.addEventListener('click', () => {
+      setFocusedSlot(k);
+      s.root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    nav.appendChild(btn);
+  }
+  const rotBtn = document.createElement('button');
+  rotBtn.type = 'button';
+  rotBtn.className = 'btn sm soft quick-jump';
+  rotBtn.textContent = 'Proxy';
+  rotBtn.title = 'Đi tới bảng Proxy xoay';
+  rotBtn.addEventListener('click', () => {
+    $('rotCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  nav.appendChild(rotBtn);
+}
+
 function setFocusedSlot(key) {
   appState.activeKey = key;
   for (const [k, s] of appState.slots.entries()) {
@@ -185,6 +212,7 @@ function setFocusedSlot(key) {
   if (active) {
     $('focusPill').textContent = `Nhận phím: ${active.label} (#${active.deviceId})`;
   }
+  renderQuickNav();
 }
 
 window.reconnectAll = () => {
@@ -208,6 +236,7 @@ class PhoneSlot {
     this.ALL_BK_LIST = [];
     this.ALL_BK_AT = 0;
     this.ALL_BK_PROMISE = null;
+    this._bkReqSeq = 0;
     this.BKPAGE = 1;
     this.BKSIZE = 5;
     this.BKQ = '';
@@ -464,6 +493,9 @@ class PhoneSlot {
       if (scroll) {
         tab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
       }
+      if (tab.id === `${k}-tab-home` && this.D?.currentSerial && !this.el('qAccBox')?.querySelector('[data-act="res"]')) {
+        this.resolveActiveAcc().then((m) => { if (m) this.renderActiveAcc(m); });
+      }
     };
 
     tabs.forEach((tab, idx) => {
@@ -611,6 +643,7 @@ class PhoneSlot {
   }
 
   async loadDevice() {
+    const prevSerial = String(this.D?.currentSerial || '').trim().toLowerCase();
     try {
       this.D = await api(`${this.apiBase()}/info/${this.deviceId}`);
       this._autoRecoveredDevice = false;
@@ -631,6 +664,7 @@ class PhoneSlot {
             this.ALL_BK_AT = 0;
             this.ALL_BK_PROMISE = null;
             this.logln(`Thiết bị #${oldId} không còn khả dụng, tự chuyển sang #${this.deviceId}`, 'warn');
+            renderQuickNav();
             return this.loadDevice();
           }
         } catch {}
@@ -649,6 +683,12 @@ class PhoneSlot {
     const badge = this.el('badge');
     badge.textContent = online ? (D.status === 'online' ? 'Sẵn sàng' : D.status) : 'Offline';
     badge.className = 'pill ' + (online && D.status === 'online' ? 'ok' : 'warn');
+    renderQuickNav();
+    const nextSerial = String(D.currentSerial || '').trim().toLowerCase();
+    if (nextSerial && nextSerial !== prevSerial && (Object.keys(this.BK).length > 0 || this.ALL_BK_LIST.length > 0)) {
+      this.ALL_BK_AT = 0;
+      this.loadBackups();
+    }
     return true;
   }
 
@@ -1182,7 +1222,7 @@ class PhoneSlot {
     if (matched) return matched;
 
     try {
-      const all = await this.fetchAllBackups();
+      const all = await this.fetchAllBackups({ force: true });
       matched = all.find((b) => this.isBackupOnMachine(b)) || null;
     } catch {}
     return matched;
@@ -1190,11 +1230,14 @@ class PhoneSlot {
 
   async loadBackups(page) {
     if (page !== undefined) this.BKPAGE = Math.max(1, Number(page) || 1);
+    const seq = ++this._bkReqSeq;
+    const targetDevice = this.deviceId;
     let j;
     try {
       const q = this.BKQ ? `&q=${encodeURIComponent(this.BKQ)}` : '';
-      j = await api(`${this.apiBase()}/device/${this.deviceId}/backups?page=${this.BKPAGE}&size=${this.BKSIZE}${q}`);
+      j = await api(`${this.apiBase()}/device/${targetDevice}/backups?page=${this.BKPAGE}&size=${this.BKSIZE}${q}`);
     } catch { return; }
+    if (seq !== this._bkReqSeq || this.deviceId !== targetDevice) return;
 
     const items = Array.isArray(j.items) ? j.items : [];
     const curSize = Math.max(1, Number(this.BKSIZE) || 5);
@@ -1249,7 +1292,17 @@ class PhoneSlot {
       pager.appendChild(sel);
     }
 
+    const localMatch = items.find((b) => this.isBackupOnMachine(b))
+      || this.ALL_BK_LIST.find((b) => this.isBackupOnMachine(b))
+      || Object.values(this.BK).find((b) => this.isBackupOnMachine(b))
+      || null;
+    if (localMatch) {
+      this.renderActiveAcc(localMatch);
+      return;
+    }
+
     const matched = await this.resolveActiveAcc(items);
+    if (seq !== this._bkReqSeq || this.deviceId !== targetDevice) return;
     this.renderActiveAcc(matched);
   }
 
@@ -1468,8 +1521,14 @@ class PhoneSlot {
       if (status === 'sent') this.logsep();
       this.logln(result || '', status === 'done' ? 'ok' : status === 'failed' ? 'bad' : '');
       if (status === 'done' || status === 'failed') setTimeout(() => this.loadProxy(), 800);
+      if (status === 'done' && cid !== this.CKWAIT) {
+        setTimeout(() => {
+          this.ALL_BK_AT = 0;
+          this.loadDevice().then(() => this.loadBackups());
+        }, 700);
+      }
       if (cid === this.CKWAIT && (status === 'done' || status === 'failed')) {
-        const bk = this.CKBK; this.CKWAIT = 0; this.CKBK = 0; this.loadBackups();
+        const bk = this.CKBK; this.CKWAIT = 0; this.CKBK = 0; this.ALL_BK_AT = 0; this.loadBackups();
         if (status === 'done') { toast(`[${this.label}] Đã đọc cookie mới`); setTimeout(() => this.showCookie(bk), 600); }
         else toast(result || 'Chưa đọc được cookie', true);
       }
@@ -1478,7 +1537,14 @@ class PhoneSlot {
         setTimeout(() => this.startView(), 2500);
       }
     });
-    hub.on('autoState', (a) => this.renderAuto(a));
+    hub.on('autoState', (a) => {
+      const wasRunning = this.AUTO.running;
+      this.renderAuto(a);
+      if (wasRunning && !a.running) {
+        this.ALL_BK_AT = 0;
+        setTimeout(() => this.loadDevice().then(() => this.loadBackups()), 700);
+      }
+    });
     hub.on('deviceEvent', (level, source, msg) => this.logln(`[${source}] ${msg}`, level === 'error' ? 'bad' : ''));
     hub.on('deviceUpdated', async (devId) => {
       if (devId != +this.deviceId) return;

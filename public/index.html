@@ -10,21 +10,22 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 2 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=5">
+  <link rel="stylesheet" href="/app.css?v=6">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot" aria-hidden="true"></span>
-      <span>TrienChanger</span>
+      <span class="brand-text">TrienChanger</span>
     </div>
+    <nav class="quick-nav" id="quickNav" aria-label="Đi tới máy nhanh"></nav>
     <span class="pill active-focus" id="focusPill">Nhận phím: —</span>
-    <button type="button" class="btn sm soft" id="reconnectAllBtn" onclick="reconnectAll()">↻ Nối lại 2 máy</button>
+    <button type="button" class="btn sm soft" id="reconnectAllBtn" onclick="reconnectAll()" title="Nối lại 2 máy" aria-label="Nối lại 2 máy">↻ <span class="reconnect-txt">Nối lại 2 máy</span></button>
     <span class="sp"></span>
     <span class="pill" id="userPill" hidden></span>
     <button type="button" class="btn sm ghost" id="logoutBtn" hidden onclick="localLogout()">Đăng xuất</button>
-    <label class="small mute" style="display:inline-flex;align-items:center;gap:6px">
-      Giao diện
+    <label class="small mute theme-label" style="display:inline-flex;align-items:center;gap:6px">
+      <span class="theme-label-txt">Giao diện</span>
       <select id="themeSelect" style="padding:4px 8px" aria-label="Chọn giao diện">
         <option value="light dark">Hệ thống</option>
         <option value="light">Sáng</option>
@@ -173,6 +174,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>
