@@ -685,32 +685,107 @@ table.bk tr.bk-row-hit > td {
 .pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 @container (width < 520px) {
-  table.bk, table.bk thead, table.bk tbody, table.bk tr, table.bk th, table.bk td {
+  table.bk:not(.rot-table),
+  table.bk:not(.rot-table) tbody {
+    display: block;
+    width: 100%;
+  }
+  table.bk:not(.rot-table) thead {
+    display: none;
+  }
+  table.bk:not(.rot-table) tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 7px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    background: var(--card);
+    font-size: 11.5px;
+    line-height: 1.3;
+  }
+  table.bk:not(.rot-table) tr:last-child {
+    border-bottom: 0;
+  }
+  table.bk:not(.rot-table) tbody th,
+  table.bk:not(.rot-table) td {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    position: static;
+    min-width: 0;
+    width: auto;
+  }
+  table.bk:not(.rot-table) tbody th {
+    flex-wrap: wrap;
+    font-weight: 700;
+  }
+  table.bk:not(.rot-table) tbody th > div,
+  table.bk:not(.rot-table) td:nth-child(3) > div,
+  table.bk:not(.rot-table) td:nth-child(5) > div {
+    display: inline;
+  }
+  table.bk:not(.rot-table) tbody th > div.small,
+  table.bk:not(.rot-table) td:nth-child(3) > div.small,
+  table.bk:not(.rot-table) td:nth-child(5) > div.small {
+    font-weight: 400;
+    font-size: 11px;
+  }
+  table.bk:not(.rot-table) td:nth-child(4)::before {
+    content: "L:";
+    color: var(--muted);
+  }
+  table.bk:not(.rot-table) td:nth-child(6) {
+    max-width: 115px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  table.bk:not(.rot-table) td:nth-child(7) {
+    margin-left: auto;
+  }
+  table.bk:not(.rot-table) td:nth-child(7),
+  table.bk:not(.rot-table) td:nth-child(8) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  table.bk:not(.rot-table) .btn.sm {
+    padding: 3px 6px;
+    font-size: 11px;
+    border-radius: 6px;
+  }
+  table.bk:not(.rot-table) tr.bk-row-hit {
+    background: color-mix(in srgb, var(--accent) 20%, var(--card));
+  }
+  table.bk:not(.rot-table) tr.bk-row-hit > th,
+  table.bk:not(.rot-table) tr.bk-row-hit > td {
+    background: transparent;
+  }
+
+  table.rot-table, table.rot-table thead, table.rot-table tbody, table.rot-table tr, table.rot-table th, table.rot-table td {
     display: block;
   }
-  table.bk thead { display: none; }
-  table.bk tr {
+  table.rot-table thead { display: none; }
+  table.rot-table tr {
     margin: 6px;
     border: 1px solid var(--line);
     border-radius: 9px;
     padding: 6px 9px;
     background: var(--bg);
   }
-  table.bk tbody th {
+  table.rot-table tbody th {
     position: sticky;
     inset-block-start: 0;
     z-index: 2;
     background: var(--surface);
     border-radius: 6px;
   }
-  table.bk td { border-bottom: 1px dashed var(--line); padding: 4px 2px; }
-  table.bk td:last-child { border-bottom: 0; }
-  table.bk td:nth-child(2)::before { content: "Serial: "; font-weight: 600; color: var(--muted); }
-  table.bk td:nth-child(3)::before { content: "Model: "; font-weight: 600; color: var(--muted); }
-  table.bk td:nth-child(4)::before { content: "Lượt: "; font-weight: 600; color: var(--muted); }
-  table.bk td:nth-child(5)::before { content: "Trạng thái: "; font-weight: 600; color: var(--muted); }
-  table.bk td:nth-child(6)::before { content: "Ghi chú: "; font-weight: 600; color: var(--muted); }
-  table.bk td:nth-child(7)::before { content: "Cookie: "; font-weight: 600; color: var(--muted); }
+  table.rot-table td { border-bottom: 1px dashed var(--line); padding: 4px 2px; }
+  table.rot-table td:last-child { border-bottom: 0; }
 }
 
 /* Shared Rotating Proxy Row List Table */
