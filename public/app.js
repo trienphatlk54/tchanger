@@ -440,6 +440,7 @@ class PhoneSlot {
                   <select id="${k}-chgAnd" hidden aria-label="Phiên bản Android"></select>
                   <select id="${k}-chgBrand" aria-label="Hãng máy giả"></select>
                   <select id="${k}-chgModel" aria-label="Model máy giả"></select>
+                  <button type="button" class="btn sm soft" id="${k}-jumpCurBtn" title="Quét các trang để nhảy tới dòng đang chạy trên máy (có nút 🔄)">Dòng hiện tại</button>
                 </div>
                 <div class="small" id="${k}-autoSt"></div>
                 <div class="acts">
@@ -587,6 +588,7 @@ class PhoneSlot {
     this.el('chgAnd').addEventListener('change', () => this.fillBrands());
     this.el('chgBrand').addEventListener('change', () => this.fillModels());
     this.el('chgModel').addEventListener('change', () => this.pickSave());
+    this.el('jumpCurBtn')?.addEventListener('click', () => this.jumpToCurrentBackupRow());
 
     this.el('bkq').addEventListener('input', () => {
       clearTimeout(this.bkqT);
@@ -1341,6 +1343,92 @@ class PhoneSlot {
     const matched = await this.resolveActiveAcc(items);
     if (seq !== this._bkReqSeq || this.deviceId !== targetDevice) return;
     this.renderActiveAcc(matched);
+  }
+
+  highlightCurrentRowInTable() {
+    const tbody = this.el('bklist');
+    const rckBtn = tbody?.querySelector('button[data-act="rck"]');
+    const row = rckBtn?.closest('tr');
+    if (!row) return null;
+    for (const old of tbody.querySelectorAll('tr.bk-row-hit')) old.classList.remove('bk-row-hit');
+    row.classList.add('bk-row-hit');
+    row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    setTimeout(() => row.classList.remove('bk-row-hit'), 2600);
+    return row;
+  }
+
+  async jumpToCurrentBackupRow() {
+    const btn = this.el('jumpCurBtn');
+    const origText = btn?.textContent || 'Dòng hiện tại';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Đang tìm…'; }
+
+    try {
+      // Nếu dòng có nút 🔄 đã hiển thị sẵn ở trang hiện tại thì cuộn tới ngay
+      if (this.highlightCurrentRowInTable()) {
+        toast(`[${this.label}] Đã tới dòng hiện tại (Trang ${this.BKPAGE})`);
+        return;
+      }
+
+      if (!this.D?.currentSerial) await this.loadDevice();
+      if (!this.D?.currentSerial) {
+        toast(`[${this.label}] Máy chưa có Serial hoạt động`, true);
+        return;
+      }
+
+      // Xoá bộ lọc tìm kiếm nếu đang lọc để hiển thị đúng trang chứa dòng khớp
+      if (this.BKQ) {
+        this.BKQ = '';
+        if (this.el('bkq')) this.el('bkq').value = '';
+        if (this.el('bkxbtn')) this.el('bkxbtn').hidden = true;
+      }
+
+      const all = await this.fetchAllBackups({ force: true });
+      const idx = all.findIndex((b) => this.isBackupOnMachine(b));
+      if (idx === -1) {
+        toast(`[${this.label}] Không có dòng nào khớp Serial hiện tại (${this.D.currentSerial})`, true);
+        return;
+      }
+
+      const pageSize = Math.max(1, Number(this.BKSIZE) || 5);
+      const estPage = Math.floor(idx / pageSize) + 1;
+      await this.loadBackups(estPage);
+
+      let row = this.highlightCurrentRowInTable();
+      if (!row) {
+        // Fallback quét chính xác theo từng trang kích thước hiện tại
+        const first = await api(`${this.apiBase()}/device/${this.deviceId}/backups?page=1&size=${pageSize}`);
+        const total = Number(first.total ?? 0) || 0;
+        const totalPages = Math.max(1, Number(first.pages || 0) || Math.ceil(total / pageSize));
+        let foundPage = (first.items || []).some((b) => this.isBackupOnMachine(b)) ? 1 : 0;
+        for (let p = 2; !foundPage && p <= totalPages; p += 4) {
+          const nums = [];
+          for (let q = p; q < p + 4 && q <= totalPages; q++) nums.push(q);
+          const pagesData = await Promise.all(
+            nums.map((pg) => api(`${this.apiBase()}/device/${this.deviceId}/backups?page=${pg}&size=${pageSize}`).catch(() => ({ items: [] })))
+          );
+          for (let i = 0; i < pagesData.length; i++) {
+            if ((pagesData[i].items || []).some((b) => this.isBackupOnMachine(b))) {
+              foundPage = nums[i];
+              break;
+            }
+          }
+        }
+        if (foundPage > 0) {
+          await this.loadBackups(foundPage);
+          row = this.highlightCurrentRowInTable();
+        }
+      }
+
+      if (row) {
+        toast(`[${this.label}] Đã nhảy tới "${all[idx].name}" (Trang ${this.BKPAGE})`);
+      } else {
+        toast(`[${this.label}] Không tìm thấy dòng có nút 🔄 trên bảng`, true);
+      }
+    } catch (e) {
+      toast(`[${this.label}] Lỗi tìm dòng hiện tại: ${e.message}`, true);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
   }
 
   renderBackupRowHtml(b, isOnMachine) {

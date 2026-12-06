@@ -674,6 +674,12 @@ table.bk tbody th {
   font-weight: 600;
 }
 
+table.bk tr.bk-row-hit > th,
+table.bk tr.bk-row-hit > td {
+  background: color-mix(in srgb, var(--accent) 20%, var(--card));
+  transition: background-color 0.25s ease;
+}
+
 .bknote { cursor: pointer; max-width: 140px; word-break: break-word; }
 .bkbtns { display: flex; gap: 4px; flex-wrap: nowrap; }
 .pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
