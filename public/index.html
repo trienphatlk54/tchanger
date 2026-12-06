@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch (e) {}
+  </script>
+  <title>TrienChanger — Điều khiển 2 máy song song</title>
+  <link rel="stylesheet" href="/app.css?v=5">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>TrienChanger</span>
+    </div>
+    <span class="pill active-focus" id="focusPill">Nhận phím: —</span>
+    <button type="button" class="btn sm soft" id="reconnectAllBtn" onclick="reconnectAll()">↻ Nối lại 2 máy</button>
+    <span class="sp"></span>
+    <span class="pill" id="userPill" hidden></span>
+    <button type="button" class="btn sm ghost" id="logoutBtn" hidden onclick="localLogout()">Đăng xuất</button>
+    <label class="small mute" style="display:inline-flex;align-items:center;gap:6px">
+      Giao diện
+      <select id="themeSelect" style="padding:4px 8px" aria-label="Chọn giao diện">
+        <option value="light dark">Hệ thống</option>
+        <option value="light">Sáng</option>
+        <option value="dark">Tối</option>
+      </select>
+    </label>
+  </header>
+
+  <main class="wrap" id="mainWrap" hidden>
+    <!-- 2 máy song song trên cùng 1 trang -->
+    <div class="dual-grid" id="dualGrid"></div>
+
+    <!-- Danh sách Proxy xoay dạng bảng -->
+    <section class="card" id="rotCard">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <h2 id="rotTitle" style="margin:0;font-size:15px">Danh sách Proxy xoay</h2>
+        <span class="pill" id="rotCountPill">0 proxy</span>
+        <span class="sp"></span>
+        <button type="button" class="btn sm ghost" onclick="loadRotProxies()">↻ Làm mới</button>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="rotTitle" class="table-wrapper rot-table-wrap scroller">
+        <table class="bk rot-table">
+          <thead>
+            <tr>
+              <th>Mã / Loại</th>
+              <th>Trạng thái</th>
+              <th>Chuỗi proxy cố định</th>
+              <th>IP hiện tại</th>
+              <th>Chu kỳ</th>
+              <th>Lần xoay cuối</th>
+              <th>Lượt tiếp theo</th>
+              <th>Hết hạn</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="rotList">
+            <tr><td colspan="9" class="mute">Đang tải danh sách proxy…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Dialog AutoCreat (dùng chung cho máy đang chọn) -->
+  <dialog id="acModal" aria-labelledby="acTitle">
+    <div class="dlg-head">
+      <h1 id="acTitle">Cấu hình AutoCreat</h1>
+      <span class="sp"></span>
+      <form method="dialog"><button type="submit" class="btn sm ghost" value="cancel">Đóng</button></form>
+    </div>
+    <div class="small mute" id="acInfo" style="margin-bottom:8px"></div>
+    <label class="acrow"><input type="checkbox" checked disabled> Change thông tin máy <span class="sp"></span><span class="small mute">luôn chạy</span></label>
+    <label class="acrow"><input type="checkbox" id="acWifi"> Bật Wifi <span class="sp"></span><span class="small mute" id="acWifiNote"></span></label>
+    <div style="padding:8px 0;border-bottom:1px solid var(--line)">
+      <b>Proxy</b>
+      <div class="acts" style="margin:6px 0">
+        <label><input type="radio" name="acPx" id="acPxShared" onchange="acSync()"> Dùng chung</label>
+        <label><input type="radio" name="acPx" id="acPxOwn" onchange="acSync()"> Dùng riêng</label>
+      </div>
+      <div id="acPxBox" hidden>
+        <div class="small mute" id="acPxSaved"></div>
+        <div class="acts" style="margin-top:6px">
+          <select id="acPxProto"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select>
+          <input type="text" id="acPxText" maxlength="600" placeholder="ip:port · ip:port:user:pass" style="flex:1">
+        </div>
+        <input type="text" id="acLink" maxlength="1000" placeholder="Link đổi IP (nếu có): https://…" style="width:100%;margin-top:6px">
+        <label class="small" id="acLinkClearRow" hidden style="display:block;margin-top:4px"><input type="checkbox" id="acLinkClear"> Bỏ link đổi IP đã lưu</label>
+      </div>
+    </div>
+    <label class="acrow"><input type="checkbox" id="acInsS" onchange="acSync()"> Cài Shopee <span class="sp"></span><span class="small mute" id="acInsSNote"></span></label>
+    <label class="acrow"><input type="checkbox" id="acInsT" onchange="acSync()"> Cài TikTok <span class="sp"></span><span class="small mute" id="acInsTNote"></span></label>
+    <label class="acrow"><input type="checkbox" id="acOpenS" onchange="acSync()"> Mở Shopee</label>
+    <label class="acrow"><input type="checkbox" id="acOpenT" onchange="acSync()"> Mở TikTok</label>
+    <label class="acrow" style="border-bottom:0"><input type="checkbox" checked disabled> Backup <span class="sp"></span><span class="small mute">luôn chạy</span></label>
+    <div class="acts" style="margin-top:12px">
+      <button type="button" class="btn" onclick="acGo()" autofocus>⚡ Bắt đầu</button>
+      <form method="dialog"><button type="submit" class="btn ghost" value="cancel">Huỷ</button></form>
+    </div>
+  </dialog>
+
+  <!-- Dialog Cookie -->
+  <dialog id="ckModal" aria-labelledby="ckTitle">
+    <div class="dlg-head">
+      <h1 id="ckTitle">Cookie</h1>
+      <span class="sp"></span>
+      <form method="dialog"><button type="submit" class="btn sm ghost" value="cancel">Đóng</button></form>
+    </div>
+    <div class="small mute" id="ckInfo" style="margin-bottom:8px"></div>
+    <textarea id="ckText" readonly spellcheck="false"></textarea>
+    <div class="acts" style="margin-top:10px">
+      <button type="button" class="btn" onclick="copyCookie()">Sao chép cookie</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog Acc tiếp theo (Lượt = 0) -->
+  <dialog id="nextAccModal" class="wide-dlg" aria-labelledby="nextAccTitle">
+    <div class="dlg-head">
+      <h1 id="nextAccTitle">Acc tiếp theo (Lượt = 0)</h1>
+      <span class="pill" id="nextAccCount">0 acc</span>
+      <span class="sp"></span>
+      <button type="button" class="btn sm soft" id="nextAccScanBtn">↻ Quét lại</button>
+      <form method="dialog"><button type="submit" class="btn sm ghost" value="cancel">Đóng</button></form>
+    </div>
+    <input id="nextAccFilter" type="text" placeholder="Lọc nhanh theo tên acc, serial, model, ghi chú…" style="width:100%;margin-bottom:8px">
+    <div tabindex="0" role="region" aria-labelledby="nextAccTitle" class="table-wrapper scroller" style="max-block-size:58dvh">
+      <table class="bk">
+        <thead>
+          <tr><th>Acc</th><th>Serial</th><th>Model</th><th>Lượt</th><th>Trạng thái</th><th>Ghi chú</th><th>Cookie</th><th>Thao tác</th></tr>
+        </thead>
+        <tbody id="nextAccList"></tbody>
+      </table>
+    </div>
+  </dialog>
+
+  <!-- Dialog Local Auth -->
+  <dialog id="authModal" closedby="none" aria-labelledby="authTitle">
+    <div class="dlg-head">
+      <h1 id="authTitle">Đăng nhập TrienChanger</h1>
+    </div>
+    <form onsubmit="return submitLocalLogin(event)" style="display:flex;flex-direction:column;gap:10px">
+      <label class="small mute">Tài khoản
+        <input id="localUserInput" type="text" autocomplete="username" placeholder="Nhập tài khoản" required autofocus style="width:100%;margin-top:4px">
+      </label>
+      <label class="small mute">Mật khẩu
+        <input id="localPassInput" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" required style="width:100%;margin-top:4px">
+      </label>
+      <div class="small" id="localAuthErr" style="color:var(--bad)"></div>
+      <button type="submit" class="btn" id="localLoginBtn">Đăng nhập</button>
+    </form>
+  </dialog>
+
+  <!-- Persistent Toast Region -->
+  <div role="region" aria-label="Thông báo" class="toast-region" id="toastRegion"></div>
+  <p class="inclusively-hidden">Thông báo hệ thống</p>
+  <div id="srLive" class="inclusively-hidden" aria-live="polite"></div>
+
+  <script src="/vendor/signalr.min.js"></script>
+  <script src="/player.js"></script>
+  <script type="module">
+    if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+      import('https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js').catch(() => {});
+    }
+    if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
+      import('https://unpkg.com/@microsoft/focusgroup-polyfill@latest/dist/index.js')
+        .then((m) => m.polyfill && m.polyfill())
+        .catch(() => {});
+    }
+  </script>
+  <script src="/app.js?v=6"></script>
+</body>
+</html>

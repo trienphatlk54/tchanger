@@ -1,0 +1,16 @@
+{
+  "name": "trienchanger",
+  "version": "1.0.0",
+  "description": "Low-latency remote control gateway for TrienChanger",
+  "main": "server.mjs",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.20.0"
+  }
+}

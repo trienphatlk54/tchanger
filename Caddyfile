@@ -1,0 +1,10 @@
+# Thay {$DOMAIN:localhost} bằng tên miền thật của bạn đã trỏ A record về IP VPS
+# Ví dụ: remote.tenmiencuaban.com { ... }
+# Nếu chưa có tên miền và muốn truy cập qua HTTPS bằng IP VPS (tự ký chứng chỉ), đổi dòng dưới thành `:443` kèm `tls internal`
+{$DOMAIN:localhost} {
+	encode zstd gzip
+	reverse_proxy trienchanger:3180 {
+		flush_interval -1
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

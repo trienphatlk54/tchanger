@@ -1,0 +1,1774 @@
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const dt = (s) => {
+  if (!s) return '—';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleString('vi-VN', { hour12: false });
+};
+const mb = (b) => (b ? (b / 1048576).toFixed(1) + ' MB' : '—');
+const gb = (b) => ((b || 0) / 1073741824).toFixed(2) + ' GB';
+
+const NAMES = {
+  openApp: 'Mở ứng dụng', wifi: 'Cài Wifi', rotateIp: 'Đổi IP mạng', setProxy: 'Proxy riêng',
+  clearProxy: 'Gỡ proxy riêng', link: 'Mở link', change: 'Change thông tin máy',
+  backup: 'Backup dữ liệu', restore: 'Khôi phục backup', identify: 'Kiểm tra máy',
+  reboot: 'Khởi động lại máy', syncTime: 'Cập nhật giờ', installApk: 'Cài ứng dụng',
+};
+const LONG = ['change', 'backup', 'restore', 'identify', 'reboot'];
+const BUSY_MSG = 'Máy đang xử lý lệnh — màn hình tự nối lại khi xong.';
+
+const appState = {
+  authRequired: false,
+  authenticated: false,
+  activeKey: null,
+  slots: new Map(),
+  acTarget: null,
+  acBody: null,
+  nextAccTarget: null,
+  nextAccItems: [],
+  rotItems: [],
+  rotId: null,
+  rotating: false,
+};
+
+// ---------- Theme (dark-mode-toggle) ----------
+function applyColorScheme(val) {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.content = val || 'light dark';
+  const sel = $('themeSelect');
+  if (sel) sel.value = val || 'light dark';
+}
+
+(function initTheme() {
+  let saved = 'light dark';
+  try { saved = localStorage.getItem('color-scheme') || 'light dark'; } catch {}
+  applyColorScheme(saved);
+
+  $('themeSelect').addEventListener('change', (e) => {
+    const val = e.target.value;
+    try {
+      if (val === 'light dark') localStorage.removeItem('color-scheme');
+      else localStorage.setItem('color-scheme', val);
+    } catch {}
+    applyColorScheme(val);
+  });
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'color-scheme') applyColorScheme(e.newValue || 'light dark');
+  });
+})();
+
+for (const dlgId of ['acModal', 'ckModal', 'nextAccModal', 'authModal']) {
+  const dlg = $(dlgId);
+  if (dlg) dlg.addEventListener('close', () => { dlg.returnValue = ''; });
+}
+$('authModal').addEventListener('cancel', (e) => {
+  if (appState.authRequired && !appState.authenticated) e.preventDefault();
+});
+
+// ---------- Toast (persistent-toast-notifications) ----------
+function toast(msg, isBad = false) {
+  const region = $('toastRegion');
+  if (!region) return;
+  const el = document.createElement('div');
+  el.className = 'toast-item' + (isBad ? ' bad' : '');
+  el.setAttribute('popover', 'manual');
+
+  const span = document.createElement('span');
+  span.textContent = msg;
+  span.style.flex = '1';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn sm ghost';
+  btn.textContent = '✕';
+  btn.setAttribute('aria-label', 'Đóng thông báo');
+  btn.addEventListener('click', () => removeToast());
+
+  el.append(span, btn);
+  region.appendChild(el);
+
+  let timer = null;
+  const removeToast = () => {
+    clearTimeout(timer);
+    try { if (typeof el.hidePopover === 'function') el.hidePopover(); } catch {}
+    el.remove();
+  };
+
+  const scheduleHide = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (el.contains(document.activeElement)) return;
+      removeToast();
+    }, isBad ? 5500 : 3200);
+  };
+
+  el.addEventListener('focusout', () => setTimeout(scheduleHide, 500));
+  try {
+    if (typeof el.showPopover === 'function') el.showPopover();
+    else el.classList.add(':popover-open');
+  } catch {
+    el.classList.add(':popover-open');
+  }
+  scheduleHide();
+
+  if (typeof navigator.ariaNotify === 'function') {
+    try { navigator.ariaNotify(msg); } catch {}
+  } else {
+    $('srLive').textContent = msg;
+  }
+}
+
+// ---------- API & Auth ----------
+async function api(url, opt = {}) {
+  const res = await fetch(url, opt);
+  if (res.status === 401 && url !== '/api/local-auth/login') {
+    appState.authenticated = false;
+    location.href = '/';
+    throw new Error('auth');
+  }
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!res.ok) throw new Error(json?.msg || json?.error || `HTTP ${res.status}`);
+  if (json && json.ok === false && json.msg) throw new Error(json.msg);
+  return json ?? text;
+}
+
+const post = (url, body) => api(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+window.submitLocalLogin = async (e) => {
+  e.preventDefault();
+  const btn = $('localLoginBtn');
+  $('localAuthErr').textContent = '';
+  btn.disabled = true;
+  try {
+    await post('/api/local-auth/login', {
+      username: $('localUserInput').value.trim(),
+      password: $('localPassInput').value,
+    });
+    $('localPassInput').value = '';
+    appState.authenticated = true;
+    $('authModal').close();
+    await boot();
+  } catch (err) {
+    $('localAuthErr').textContent = err.message;
+    $('localPassInput').focus();
+  } finally {
+    btn.disabled = false;
+  }
+  return false;
+};
+
+window.localLogout = async () => {
+  for (const s of appState.slots.values()) s.dispose();
+  try { await fetch('/api/local-auth/logout', { method: 'POST' }); } catch {}
+  location.href = '/';
+};
+
+function setFocusedSlot(key) {
+  appState.activeKey = key;
+  for (const [k, s] of appState.slots.entries()) {
+    const on = k === key;
+    s.root.classList.toggle('is-focused', on);
+    const pill = s.el('focusTag');
+    if (pill) {
+      pill.textContent = on ? '⌨ Nhận phím' : 'Click để nhập';
+      pill.className = 'pill ' + (on ? 'active-focus' : '');
+    }
+  }
+  const active = appState.slots.get(key);
+  if (active) {
+    $('focusPill').textContent = `Nhận phím: ${active.label} (#${active.deviceId})`;
+  }
+}
+
+window.reconnectAll = () => {
+  for (const s of appState.slots.values()) s.reconnect();
+};
+
+// ---------- Per-Phone Workspace Controller ----------
+class PhoneSlot {
+  constructor(cfg) {
+    this.key = cfg.key;
+    this.label = cfg.label;
+    this.deviceId = Number(cfg.deviceId);
+    this.D = null;
+    this.P = null;
+    this.PX = null;
+    this.PXOWN = false;
+    this.CAT = null;
+    this.isRichCatalog = false;
+    this.AUTO = { running: false };
+    this.BK = {};
+    this.BKPAGE = 1;
+    this.BKSIZE = 5;
+    this.BKQ = '';
+    this.bkqT = 0;
+    this.viewOn = true;
+    this.starting = false;
+    this.busy = false;
+    this.busyCmd = 0;
+    this.CKWAIT = 0;
+    this.CKBK = 0;
+    this.VFAIL = 0;
+    this.lastDrop = 0;
+    this.retryT = null;
+    this.hub = null;
+    this.videoLink = 'down';
+    this.ctrlLink = 'down';
+    this.lastPingMs = null;
+
+    try {
+      const v = +localStorage.getItem(`tc-bksize-${this.key}`);
+      if ([5, 10, 20, 50].includes(v)) this.BKSIZE = v;
+    } catch {}
+
+    this.root = this.renderCard();
+    this.bindEvents();
+  }
+
+  el(suffix) {
+    return this.root ? this.root.querySelector(`#${this.key}-${suffix}`) : $(`${this.key}-${suffix}`);
+  }
+
+  apiBase() {
+    return `/api/nodes/${this.key}`;
+  }
+
+  renderCard() {
+    const k = this.key;
+    const card = document.createElement('article');
+    card.className = 'card phone-card';
+    card.id = `${k}-card`;
+    card.innerHTML = `
+      <div class="phone-head">
+        <h2 id="${k}-title">${esc(this.label)} · #${this.deviceId}</h2>
+        <span class="pill" id="${k}-badge">—</span>
+        <span class="pill" id="${k}-pingPill">Ping: —</span>
+        <span class="pill" id="${k}-linkPill">Luồng: —</span>
+        <span class="pill" id="${k}-focusTag">Click để nhập</span>
+        <span class="sp"></span>
+        <label class="small mute" style="display:inline-flex;align-items:center;gap:4px">
+          ID <input id="${k}-idInp" type="text" inputmode="numeric" value="${this.deviceId}" style="width:52px;padding:3px 6px" aria-label="ID thiết bị ${esc(this.label)}">
+        </label>
+        <button type="button" class="btn sm soft" id="${k}-switchBtn">Mở</button>
+        <button type="button" class="btn sm ghost" id="${k}-reloadBtn" title="Tải lại">↻</button>
+      </div>
+
+      <div class="phone-meta">
+        <span>Model: <b id="${k}-model">—</b></span>
+        <span>Serial: <b class="mono" id="${k}-serial">—</b></span>
+        <span>Change: <b id="${k}-chg">—</b></span>
+        <span>Hết hạn: <b id="${k}-end">—</b></span>
+      </div>
+
+      <div class="phone-body">
+        <section class="screen-card" id="${k}-screenCard">
+          <div class="screen-bar">
+            <span id="${k}-stat" class="mono">Đang kết nối…</span>
+            <span class="sp"></span>
+            <button type="button" class="btn sm soft" id="${k}-zoomBtn">Phóng</button>
+            <button type="button" class="btn sm soft" id="${k}-viewBtn">Tắt</button>
+          </div>
+          <div class="screen-stage">
+            <canvas class="phone-canvas" id="${k}-screen" width="496" height="1024" tabindex="0" style="display:none"></canvas>
+            <div class="screen-off" id="${k}-off">Đang mở màn hình…</div>
+          </div>
+          <div class="keys">
+            <button type="button" id="${k}-backBtn">◀ Back</button>
+            <button type="button" id="${k}-homeBtn">● Home</button>
+            <button type="button" id="${k}-recentBtn">▤ Đa nhiệm</button>
+            <button type="button" id="${k}-reconnBtn">↻ Nối lại</button>
+          </div>
+        </section>
+
+        <div class="tabs" id="${k}-tabs">
+          <div class="tablist" focusgroup="tablist nomemory" aria-label="Bảng điều khiển ${esc(this.label)}">
+            <button type="button" id="${k}-tab-home" aria-selected="true" focusgroupstart>Tổng quan</button>
+            <button type="button" id="${k}-tab-acts" aria-selected="false">Thao tác</button>
+            <button type="button" id="${k}-tab-bk" aria-selected="false">Acc · Backup</button>
+            <button type="button" id="${k}-tab-px" aria-selected="false">Proxy riêng</button>
+            <button type="button" id="${k}-tab-log" aria-selected="false">Nhật ký</button>
+          </div>
+          <div class="tab-panels">
+            <!-- Tab 0: Tổng quan (4 hàng tối ưu vừa chiều cao phone) -->
+            <div role="tabpanel" id="${k}-panel-home" aria-labelledby="${k}-tab-home">
+              <div class="tab-inner" style="gap:8px">
+                <div class="q-row1">
+                  <button type="button" class="btn sm ghost nowrap" id="${k}-qWifiBtn">Cài Wifi</button>
+                  <div class="input-group" style="flex:1;min-width:0">
+                    <input id="${k}-qTxtBox" maxlength="2000" placeholder="Gửi chữ vào máy…">
+                    <button type="button" class="btn sm soft" id="${k}-qTxtBtn">Gửi chữ</button>
+                  </div>
+                </div>
+                <div class="q-box" id="${k}-qAccBox">
+                  <span class="small mute">Đang kiểm tra acc trên máy…</span>
+                </div>
+                <div class="matched-rot-area" id="${k}-qMatchedRot">
+                  <span class="small mute">Đang quét proxy trùng user…</span>
+                </div>
+                <div class="q-log-wrap">
+                  <div style="display:flex;align-items:center;gap:6px">
+                    <span class="small mute">Nhật ký gần đây</span>
+                    <span class="sp"></span>
+                    <span class="pill" id="${k}-qHubPill">Hub: —</span>
+                  </div>
+                  <div class="logbox q-logbox scroller" id="${k}-qLog" tabindex="0" aria-label="Nhật ký tóm tắt ${esc(this.label)}"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 1: Thao tác -->
+            <div role="tabpanel" id="${k}-panel-acts" aria-labelledby="${k}-tab-acts" hidden="until-found">
+              <div class="tab-inner">
+                <div class="acts">
+                  <button type="button" class="btn sm soft" data-cmd="installApk" data-payload='{"set":"main"}'>Cài Shopee</button>
+                  <button type="button" class="btn sm soft" data-cmd="installApk" data-payload='{"set":"spam"}'>Cài app phổ biến</button>
+                  <button type="button" class="btn sm soft" data-cmd="installApk" data-payload='{"set":"tiktok"}'>Cài TikTok</button>
+                  <button type="button" class="btn sm soft" data-cmd="openApp" data-payload='{"app":"shopee"}'>Mở Shopee</button>
+                  <button type="button" class="btn sm soft" data-cmd="openApp" data-payload='{"app":"tiktok"}'>Mở TikTok</button>
+                  <button type="button" class="btn sm soft" data-cmd="openApp" data-payload='{"app":"checkip"}'>CheckIP</button>
+                  <button type="button" class="btn sm ghost" data-cmd="wifi" data-payload='{}'>Cài Wifi</button>
+                  <button type="button" class="btn sm ghost" data-cmd="identify">Định danh</button>
+                  <button type="button" class="btn sm ghost" data-cmd="syncTime">Cập nhật giờ</button>
+                  <button type="button" class="btn sm ghost" data-cmd="reboot">Khởi động lại</button>
+                </div>
+                <div class="input-group">
+                  <input id="${k}-linkBox" maxlength="500" placeholder="Link Shopee: https://s.shopee.vn/…">
+                  <button type="button" class="btn sm soft" id="${k}-linkBtn">Mở Shopee</button>
+                </div>
+                <div class="input-group">
+                  <input id="${k}-ttBox" maxlength="500" placeholder="Link TikTok: https://vt.tiktok.com/…">
+                  <button type="button" class="btn sm soft" id="${k}-ttBtn">Mở TikTok</button>
+                </div>
+                <div class="input-group">
+                  <input id="${k}-txtBox" maxlength="2000" placeholder="Gửi chữ vào ô đang chọn trên máy">
+                  <button type="button" class="btn sm soft" id="${k}-txtBtn">Gửi chữ</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2: Acc & Backup -->
+            <div role="tabpanel" id="${k}-panel-bk" aria-labelledby="${k}-tab-bk" hidden="until-found">
+              <div class="tab-inner">
+                <div class="small mute" id="${k}-quota">Đang tải…</div>
+                <div class="prog"><i id="${k}-quotabar" style="width:0"></i></div>
+                <div class="acts">
+                  <input id="${k}-bkName" maxlength="40" placeholder="Tên acc (vd Acc1)" style="flex:1 1 130px;min-width:110px">
+                  <label class="small" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+                    <input type="checkbox" id="${k}-accAuto"> Tự đặt tên
+                  </label>
+                  <button type="button" class="btn sm orange" id="${k}-chgBtn">Change</button>
+                  <button type="button" class="btn sm green" id="${k}-bkBtn">Backup</button>
+                  <button type="button" class="btn sm" id="${k}-autoBtn">⚡ AutoCreat</button>
+                </div>
+                <div class="acts" id="${k}-catRow">
+                  <select id="${k}-chgMode" hidden aria-label="Chế độ Change">
+                    <option value="deep">Chuyên sâu</option>
+                    <option value="allmodel">Allmodel</option>
+                  </select>
+                  <select id="${k}-chgAnd" hidden aria-label="Phiên bản Android"></select>
+                  <select id="${k}-chgBrand" aria-label="Hãng máy giả"></select>
+                  <select id="${k}-chgModel" aria-label="Model máy giả"></select>
+                </div>
+                <div class="small" id="${k}-autoSt"></div>
+                <div class="acts">
+                  <input id="${k}-bkq" maxlength="40" placeholder="Tìm acc…" style="flex:1">
+                  <button type="button" class="btn sm ghost" id="${k}-bkxbtn" hidden>✕</button>
+                </div>
+                <div tabindex="0" role="region" aria-label="Danh sách backup ${esc(this.label)}" class="table-wrapper scroller">
+                  <table class="bk">
+                    <thead>
+                      <tr><th>Acc</th><th>Serial</th><th>Model</th><th>Lượt</th><th>Trạng thái</th><th>Ghi chú</th><th>Cookie</th><th>Thao tác</th></tr>
+                    </thead>
+                    <tbody id="${k}-bklist"></tbody>
+                  </table>
+                </div>
+                <div class="pager" id="${k}-bkpager"></div>
+              </div>
+            </div>
+
+            <!-- Tab 3: Proxy riêng -->
+            <div role="tabpanel" id="${k}-panel-px" aria-labelledby="${k}-tab-px" hidden="until-found">
+              <div class="tab-inner">
+                <div class="acts">
+                  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                    <input type="radio" name="${k}-pxMode" id="${k}-pxShared" value="shared"> Dùng chung
+                  </label>
+                  <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                    <input type="radio" name="${k}-pxMode" id="${k}-pxOwn" value="own"> Dùng riêng
+                  </label>
+                </div>
+                <div class="small" id="${k}-pxState">Đang tải…</div>
+                <div id="${k}-pxSharedBox" style="display:none">
+                  <button type="button" class="btn sm soft" id="${k}-rotateIpBtn">Đổi IP mạng</button>
+                </div>
+                <div id="${k}-pxForm" class="acts">
+                  <select id="${k}-pxProto" aria-label="Giao thức proxy">
+                    <option value="http">HTTP</option>
+                    <option value="socks5">SOCKS5</option>
+                  </select>
+                  <input id="${k}-pxBox" maxlength="600" autocomplete="off" spellcheck="false" placeholder="ip:port · ip:port:user:pass" style="flex:1;min-width:140px">
+                  <button type="button" class="btn sm" id="${k}-pxSave">Lưu</button>
+                </div>
+                <div class="matched-rot-area" id="${k}-matchedRot" hidden></div>
+              </div>
+            </div>
+
+            <!-- Tab 4: Nhật ký -->
+            <div role="tabpanel" id="${k}-panel-log" aria-labelledby="${k}-tab-log" hidden="until-found">
+              <div class="tab-inner">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="small mute">Sự kiện thiết bị</span>
+                  <span class="sp"></span>
+                  <span class="pill" id="${k}-hubPill">Hub: —</span>
+                </div>
+                <div class="logbox scroller" id="${k}-log" tabindex="0"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return card;
+  }
+
+  bindEvents() {
+    const k = this.key;
+    const tabs = [...this.root.querySelectorAll('[focusgroup~="tablist"] > button')];
+    const panels = [...this.root.querySelectorAll('[role="tabpanel"]')];
+
+    const selectTab = (tab, scroll = true) => {
+      for (let i = 0; i < tabs.length; i++) {
+        const active = tabs[i] === tab;
+        tabs[i].setAttribute('aria-selected', String(active));
+        tabs[i].toggleAttribute('focusgroupstart', active);
+        if (active) {
+          panels[i].removeAttribute('hidden');
+          panels[i].removeAttribute('focusgroup');
+        } else {
+          panels[i].setAttribute('hidden', 'until-found');
+          if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
+            panels[i].setAttribute('focusgroup', 'none');
+          }
+        }
+      }
+      if (scroll) {
+        tab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+      }
+    };
+
+    tabs.forEach((tab, idx) => {
+      tab.addEventListener('click', () => selectTab(tab));
+      tab.addEventListener('focus', () => selectTab(tab));
+      panels[idx].addEventListener('beforematch', () => selectTab(tab));
+    });
+
+    this.root.addEventListener('pointerdown', () => setFocusedSlot(this.key));
+    this.el('switchBtn').addEventListener('click', () => {
+      const next = Number(this.el('idInp').value.trim());
+      if (!next) return;
+      this.deviceId = next;
+      this.reloadAll();
+    });
+    this.el('reloadBtn').addEventListener('click', () => this.reloadAll());
+    this.el('zoomBtn').addEventListener('click', () => this.toggleZoom());
+    this.el('viewBtn').addEventListener('click', () => this.toggleView());
+    this.el('backBtn').addEventListener('click', () => this.P?.back());
+    this.el('homeBtn').addEventListener('click', () => this.P?.key(this.P.KEY.HOME));
+    this.el('recentBtn').addEventListener('click', () => this.P?.key(this.P.KEY.APP_SWITCH));
+    this.el('reconnBtn').addEventListener('click', () => this.reconnect());
+
+    for (const btn of this.root.querySelectorAll('[data-cmd]')) {
+      btn.addEventListener('click', () => {
+        const payload = btn.dataset.payload ? JSON.parse(btn.dataset.payload) : undefined;
+        this.cmd(btn.dataset.cmd, payload);
+      });
+    }
+
+    this.el('linkBtn').addEventListener('click', () => this.doLink());
+    this.el('linkBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doLink(); });
+    this.el('ttBtn').addEventListener('click', () => this.doLinkTT());
+    this.el('ttBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doLinkTT(); });
+    this.el('txtBtn').addEventListener('click', () => this.doSendText());
+    this.el('txtBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendText(); });
+    this.el('qWifiBtn').addEventListener('click', () => this.cmd('wifi', {}));
+    this.el('qTxtBtn').addEventListener('click', () => this.doSendText(this.el('qTxtBox')));
+    this.el('qTxtBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendText(this.el('qTxtBox')); });
+
+    this.el('accAuto').addEventListener('change', (e) => { this.el('bkName').disabled = e.target.checked; });
+    this.el('bkName').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doBackup(); });
+    this.el('chgBtn').addEventListener('click', () => this.doChange());
+    this.el('bkBtn').addEventListener('click', () => this.doBackup());
+    this.el('autoBtn').addEventListener('click', () => this.autoToggle());
+    this.el('chgMode').addEventListener('change', () => this.loadCat(true));
+    this.el('chgAnd').addEventListener('change', () => this.fillBrands());
+    this.el('chgBrand').addEventListener('change', () => this.fillModels());
+    this.el('chgModel').addEventListener('change', () => this.pickSave());
+
+    this.el('bkq').addEventListener('input', () => {
+      clearTimeout(this.bkqT);
+      this.bkqT = setTimeout(() => {
+        this.BKQ = this.el('bkq').value.trim();
+        this.el('bkxbtn').hidden = !this.BKQ;
+        this.loadBackups(1);
+      }, 300);
+    });
+    this.el('bkxbtn').addEventListener('click', () => {
+      this.el('bkq').value = '';
+      this.BKQ = '';
+      this.el('bkxbtn').hidden = true;
+      this.loadBackups(1);
+    });
+
+    this.el('pxShared').addEventListener('change', () => this.pxMode('shared'));
+    this.el('pxOwn').addEventListener('change', () => this.pxMode('own'));
+    this.el('pxSave').addEventListener('click', () => this.saveProxy());
+    this.el('pxBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.saveProxy(); });
+    this.el('rotateIpBtn').addEventListener('click', () => {
+      if (confirm(`[${this.label}] Đổi sang IP mạng khác?`)) this.cmd('rotateIp', {});
+    });
+  }
+
+  updateLinkPills() {
+    const lp = this.el('linkPill');
+    const v = this.videoLink, c = this.ctrlLink;
+    if (v === 'up' && c === 'up') {
+      lp.textContent = 'Luồng: Ổn định';
+      lp.className = 'pill ok';
+    } else if (v === 'connecting' || v === 'up') {
+      lp.textContent = `V:${v} · C:${c}`;
+      lp.className = 'pill warn';
+    } else {
+      lp.textContent = 'Luồng: Ngắt';
+      lp.className = 'pill bad';
+    }
+  }
+
+  updatePing(ms) {
+    this.lastPingMs = ms;
+    const el = this.el('pingPill');
+    el.textContent = `${ms} ms`;
+    el.className = 'pill ' + (ms < 80 ? 'ok' : ms < 180 ? 'warn' : 'bad');
+  }
+
+  appendLogBox(box, s, cls = '', ts = null) {
+    if (!box) return;
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    const r = document.createElement('div');
+    if (cls) r.className = cls;
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = (ts ? new Date(ts) : new Date()).toLocaleTimeString('vi-VN', { hour12: false });
+    r.append(t, document.createTextNode(s));
+    box.appendChild(r);
+    while (box.childElementCount > 300) box.firstElementChild.remove();
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+
+  logln(s, cls = '', ts = null) {
+    this.appendLogBox(this.el('log'), s, cls, ts);
+    this.appendLogBox(this.el('qLog'), s, cls, ts);
+  }
+
+  logsep() {
+    for (const box of [this.el('log'), this.el('qLog')]) {
+      if (!box) continue;
+      const r = document.createElement('div');
+      r.className = 'sep';
+      box.appendChild(r);
+    }
+  }
+
+  setHubPill(text, cls) {
+    for (const id of ['hubPill', 'qHubPill']) {
+      const el = this.el(id);
+      if (el) {
+        el.textContent = text;
+        el.className = cls;
+      }
+    }
+  }
+
+  errToast(e) {
+    if (e.message !== 'auth') {
+      toast(`[${this.label}] ${e.message}`, true);
+      this.logln(e.message, 'bad');
+    }
+  }
+
+  async loadDevice() {
+    try {
+      this.D = await api(`${this.apiBase()}/info/${this.deviceId}`);
+    } catch (e) {
+      this.errToast(e);
+      return false;
+    }
+    const D = this.D;
+    this.el('title').textContent = `${this.label} · #${D.deviceId}`;
+    this.el('model').textContent = D.model || '—';
+    this.el('serial').textContent = D.currentSerial || '—';
+    this.el('end').textContent = D.rentalEndAt ? dt(D.rentalEndAt) : '—';
+    const maxChg = this.key === 'n2' ? 15 : 12;
+    this.el('chg').textContent = `${D.changesToday}/${maxChg}`;
+    const online = D.farmOnline && D.status !== 'offline';
+    const badge = this.el('badge');
+    badge.textContent = online ? (D.status === 'online' ? 'Sẵn sàng' : D.status) : 'Offline';
+    badge.className = 'pill ' + (online && D.status === 'online' ? 'ok' : 'warn');
+    return true;
+  }
+
+  async loadHistory() {
+    try {
+      const j = await api(`${this.apiBase()}/device/${this.deviceId}/logs`);
+      this.el('log').innerHTML = '';
+      if (this.el('qLog')) this.el('qLog').innerHTML = '';
+      let lastCmd = 0;
+      for (const x of j.items || []) {
+        if (lastCmd && x.cmdId !== lastCmd && x.kind === 0) this.logsep();
+        lastCmd = x.cmdId;
+        this.logln(x.text, x.kind === 2 ? (x.status === 'done' ? 'ok' : 'bad') : '', x.ts);
+      }
+      if (j.items?.length) this.logsep();
+      this.el('log').scrollTop = this.el('log').scrollHeight;
+      if (this.el('qLog')) this.el('qLog').scrollTop = this.el('qLog').scrollHeight;
+    } catch {}
+  }
+
+  setOff(msg) {
+    this.el('screen').style.display = 'none';
+    this.el('off').style.display = '';
+    this.el('off').textContent = msg;
+    this.el('stat').textContent = 'Ngắt luồng';
+  }
+
+  stopView() {
+    clearTimeout(this.retryT);
+    this.retryT = null;
+    if (this.P) {
+      const p = this.P;
+      this.P = null;
+      p.stop();
+    }
+    this.videoLink = 'down';
+    this.ctrlLink = 'down';
+    this.updateLinkPills();
+  }
+
+  async startView() {
+    if (this.P || this.starting) return;
+    this.starting = true;
+    try { await this.openView(); } finally { this.starting = false; }
+  }
+
+  async openView() {
+    clearTimeout(this.retryT);
+    if (!this.viewOn) return;
+    if (this.busy) { this.setOff(BUSY_MSG); return; }
+    this.setOff('Đang mở màn hình…');
+
+    const D = this.D;
+    if (D && (!D.farmOnline || D.status === 'offline' || D.status === 'recovery')) {
+      this.setOff(D.status === 'recovery' ? 'Máy đang xử lý trong recovery…' : 'Máy đang mất kết nối.');
+      this.retryT = setTimeout(async () => {
+        this.retryT = null;
+        if (this.viewOn && !this.P && await this.loadDevice()) this.startView();
+      }, 3000);
+      return;
+    }
+
+    let j;
+    try {
+      j = await post(`${this.apiBase()}/stream/open`, { deviceId: +this.deviceId, via: 'web' });
+    } catch (e) {
+      if (e.message === 'auth') return;
+      if (/^Máy đang xử lý/.test(e.message)) {
+        this.setOff(e.message + '…');
+        this.retryT = setTimeout(() => this.startView(), 15000);
+        return;
+      }
+      this.VFAIL++;
+      const wait = Math.min(10000, Math.round(1500 * Math.pow(1.6, this.VFAIL - 1)));
+      this.setOff(`Không mở được: ${e.message} — thử lại sau ${Math.round(wait / 1000)}s…`);
+      this.retryT = setTimeout(() => this.startView(), wait);
+      return;
+    }
+
+    this.VFAIL = 0;
+    const base = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+    this.el('off').style.display = 'none';
+    this.el('screen').style.display = '';
+
+    this.P = CRPlayer.start({
+      canvas: this.el('screen'),
+      wsUrl: base + j.ws,
+      ctrlUrl: base + j.wsCtrl,
+      onFocus: () => setFocusedSlot(this.key),
+      isFocused: () => appState.activeKey === this.key,
+      onLink: (kind, st) => {
+        if (kind === 'video') this.videoLink = st;
+        else this.ctrlLink = st;
+        this.updateLinkPills();
+      },
+      onStat: (s) => {
+        this.el('stat').textContent = `${s.fps} fps · ${s.kbps} kbps · ${s.w}×${s.h}`;
+      },
+      onPing: (ms) => this.updatePing(ms),
+      onClip: (k, t) => {
+        if (k === 'pasted') toast(`[${this.label}] Đã dán ${t.length} ký tự`);
+        else if (k === 'copied') toast(t ? `[${this.label}] Đã chép ${t.length} ký tự` : `[${this.label}] Chưa có chữ được chọn`);
+        else toast('Trình duyệt chặn ghi clipboard', true);
+      },
+      onEnd: (m) => {
+        this.P = null;
+        if (this.busy) { this.setOff(BUSY_MSG); return; }
+        const quick = Date.now() - this.lastDrop > 20000;
+        this.lastDrop = Date.now();
+        this.setOff(`${m} — đang nối lại…`);
+        this.retryT = setTimeout(() => this.startView(), quick ? 500 : 2500);
+      },
+    });
+  }
+
+  reconnect() {
+    this.viewOn = true;
+    this.el('viewBtn').textContent = 'Tắt';
+    this.stopView();
+    this.startView();
+  }
+
+  toggleView() {
+    this.viewOn = !this.viewOn;
+    this.el('viewBtn').textContent = this.viewOn ? 'Tắt' : 'Bật';
+    if (this.viewOn) this.startView();
+    else { this.stopView(); this.setOff('Màn hình đã tắt.'); }
+  }
+
+  toggleZoom(on) {
+    const s = this.el('screenCard');
+    on = on ?? !s.classList.contains('zoomed');
+    s.classList.toggle('zoomed', on);
+    this.el('zoomBtn').textContent = on ? 'Thu nhỏ' : 'Phóng';
+    if (on && this.el('screen').style.display !== 'none') this.el('screen').focus();
+  }
+
+  async cmd(type, payload) {
+    const body = { type };
+    if (payload) body.payload = JSON.stringify(payload);
+    try {
+      const j = await post(`${this.apiBase()}/device/${this.deviceId}/command`, body);
+      if (LONG.includes(type)) {
+        this.busy = true;
+        this.busyCmd = j.commandId;
+        this.stopView();
+        this.setOff(BUSY_MSG);
+      }
+      toast(`[${this.label}] Đã gửi: ${NAMES[type] || type}`);
+    } catch (e) { this.errToast(e); }
+  }
+
+  doLink() {
+    const url = this.el('linkBox').value.trim();
+    if (!/^https?:\/\/([a-z0-9-]+\.)*(shopee\.vn|shopee\.com|shp\.ee)(\/|$)/i.test(url)) {
+      toast('Nhập link Shopee hợp lệ', true);
+      return;
+    }
+    this.cmd('link', { url });
+  }
+
+  doLinkTT() {
+    const url = this.el('ttBox').value.trim();
+    if (!/^https?:\/\/([a-z0-9-]+\.)*tiktok\.com(\/|$)/i.test(url)) {
+      toast('Nhập link TikTok hợp lệ', true);
+      return;
+    }
+    this.cmd('link', { url, app: 'tiktok' });
+  }
+
+  doSendText(inpEl = null) {
+    const inp = inpEl || this.el('txtBox');
+    const t = inp.value;
+    if (!t.trim()) { toast('Nhập chữ cần gửi', true); return; }
+    if (!this.P) { toast(`[${this.label}] Màn hình chưa kết nối`, true); return; }
+    this.P.pasteText(t);
+    inp.value = '';
+  }
+
+  // ---------- Proxy riêng ----------
+  async loadProxy() {
+    try {
+      this.PX = await api(`${this.apiBase()}/device/${this.deviceId}/proxy`);
+    } catch {
+      this.el('pxState').textContent = '';
+      return;
+    }
+    const PX = this.PX;
+    const own = PX.has && PX.state !== 'removing';
+    this.el('pxShared').checked = !own && !this.PXOWN;
+    this.el('pxOwn').checked = own || this.PXOWN;
+    this.el('pxForm').style.display = own || this.PXOWN ? 'flex' : 'none';
+    this.el('pxSharedBox').style.display = PX.rented && !PX.has && !this.PXOWN ? '' : 'none';
+    this.el('pxShared').disabled = this.el('pxOwn').disabled = this.el('pxSave').disabled = !PX.rented;
+
+    if (!PX.rented) {
+      this.el('pxState').textContent = 'Thiết bị chưa trong thời gian thuê.';
+      this.renderMatchedRot();
+      return;
+    }
+    if (!PX.has) {
+      this.el('pxState').innerHTML = this.PXOWN
+        ? '<span class="mute">Nhập proxy rồi bấm Lưu.</span>'
+        : '<span class="mute">Đang dùng mạng mặc định.</span>';
+      this.renderMatchedRot();
+      return;
+    }
+    this.el('pxProto').value = PX.protocol === 'socks5' ? 'socks5' : 'http';
+    const lab = { pending: '⏳ Đang áp dụng…', active: '✅ Đang dùng', error: '⚠️ Chưa áp dụng', removing: '⏳ Đang gỡ…' }[PX.state] || PX.state;
+    const what = `${PX.protocol === 'socks5' ? 'SOCKS5' : 'HTTP'} ${esc(PX.host)}:${PX.port}${PX.hasAuth ? ` · user ${esc(PX.user || '')}` : ''}`;
+    this.el('pxState').innerHTML = `<b>${lab}</b>: ${what}${PX.state === 'active' && PX.exitIp ? ` · IP <b>${esc(PX.exitIp)}</b>` : ''}${PX.state === 'error' && PX.error ? `<div style="color:var(--bad)">${esc(PX.error)}</div>` : ''}`;
+    this.renderMatchedRot();
+  }
+
+  extractProxyUser() {
+    if (this.PX?.has && this.PX?.user) return String(this.PX.user).trim();
+    const txt = this.el('pxState')?.textContent || '';
+    const m = txt.match(/(?:user|tài khoản)\s+([^\s·,]+)/i);
+    return m ? m[1].trim() : '';
+  }
+
+  renderMatchedRot() {
+    this.renderMatchedRotInto(this.el('matchedRot'), true);
+    this.renderMatchedRotInto(this.el('qMatchedRot'), false);
+  }
+
+  renderMatchedRotInto(box, hideWhenEmpty) {
+    if (!box) return;
+    const user = this.extractProxyUser();
+    if (!user) {
+      if (hideWhenEmpty) {
+        box.hidden = true;
+        box.innerHTML = '';
+      } else {
+        box.hidden = false;
+        box.innerHTML = '<div class="small mute">Máy chưa gắn Proxy riêng có user.</div>';
+      }
+      return;
+    }
+    const px = appState.rotItems.find((item) => item.username && item.username.toLowerCase() === user.toLowerCase());
+    box.hidden = false;
+    if (!px) {
+      box.innerHTML = `<div class="small mute">User <b>${esc(user)}</b> chưa khớp dòng nào trong bảng Proxy xoay.</div>`;
+      return;
+    }
+    const active = String(px.statusName || '').toLowerCase() === 'completed';
+    const stText = active ? 'Hoạt động' : (px.statusName || 'Sẵn sàng');
+    const stCls = active ? 'ok' : 'warn';
+    const fixedStr = px.fixedProxy || px.proxyString || '—';
+    const lastMs = px.lastRotatedAt || (px.changeIpAt ? new Date(px.changeIpAt).getTime() : null) || (px.updatedAt ? new Date(px.updatedAt).getTime() : null);
+    const lastStr = lastMs ? dt(new Date(lastMs).toISOString()) : '—';
+    const busy = rotatingIds.has(String(px.id));
+
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <b class="small">Proxy xoay trùng user: ${esc(user)}</b>
+        <span class="pill ${stCls}">${esc(stText)}</span>
+        <span class="sp"></span>
+        <span class="small mute">${esc(px.code)} · ${esc(px.protocol)}</span>
+      </div>
+      <div class="matched-rot-kv">
+        <span>Chuỗi cố định</span><span class="mono small" style="word-break:break-all">${esc(fixedStr)}</span>
+        <span>IP hiện tại</span><span class="mono small">${esc(px.ip || '—')}${px.prevIp ? ` <span class="mute">(cũ: ${esc(px.prevIp)})</span>` : ''}</span>
+        <span>Lần xoay cuối</span><span class="small">${esc(lastStr)}</span>
+        <span>Lượt tiếp theo</span><span data-rot-next="${esc(px.id)}">${nextRotateHtml(px)}</span>
+      </div>
+      <div class="acts">
+        <button type="button" class="btn sm" data-mrot-act="rotate" ${busy ? 'disabled' : ''}>${busy ? '⏳ Đang xoay…' : '↻ Xoay proxy'}</button>
+        <button type="button" class="btn sm soft" data-mrot-act="copy" ${fixedStr && fixedStr !== '—' ? '' : 'disabled'}>Copy chuỗi</button>
+      </div>
+    `;
+
+    const rotBtn = box.querySelector('[data-mrot-act="rotate"]');
+    const copyBtn = box.querySelector('[data-mrot-act="copy"]');
+    if (rotBtn) rotBtn.addEventListener('click', () => rotateRotById(px.id));
+    if (copyBtn) copyBtn.addEventListener('click', () => copyRotById(px.id));
+  }
+
+  async saveProxy() {
+    const v = this.el('pxBox').value.trim();
+    if (!v) { toast('Nhập proxy dạng ip:port hoặc ip:port:user:pass', true); return; }
+    this.el('pxSave').disabled = true;
+    try {
+      await post(`${this.apiBase()}/device/${this.deviceId}/proxy`, { protocol: this.el('pxProto').value, proxy: v });
+      this.el('pxBox').value = '';
+      toast(`[${this.label}] Đã lưu proxy riêng`);
+    } catch (e) { this.errToast(e); }
+    this.el('pxSave').disabled = false;
+    this.loadProxy();
+  }
+
+  async pxMode(v) {
+    if (v === 'own') { this.PXOWN = true; this.loadProxy(); return; }
+    this.PXOWN = false;
+    if (this.PX?.has && this.PX.state !== 'removing') {
+      if (!confirm(`[${this.label}] Chuyển về Dùng chung và gỡ proxy riêng?`)) { this.el('pxOwn').checked = true; return; }
+      try { await post(`${this.apiBase()}/device/${this.deviceId}/proxy/clear`); toast(`[${this.label}] Đang gỡ proxy riêng…`); }
+      catch (e) { this.errToast(e); }
+    }
+    this.loadProxy();
+  }
+
+  // ---------- Catalog (supports flat and deep/versions payload formats) ----------
+  async loadCat(fromModeChange = false) {
+    let sv = {};
+    try { sv = JSON.parse(localStorage.getItem(`tc-chg-${this.key}`) || '{}'); } catch {}
+    if (!fromModeChange && sv.mode === 'allmodel') this.el('chgMode').value = 'allmodel';
+
+    const mode = this.el('chgMode').value || 'deep';
+    try {
+      this.CAT = await api(`${this.apiBase()}/models?mode=${encodeURIComponent(mode)}`);
+    } catch { return; }
+
+    this.isRichCatalog = Array.isArray(this.CAT.androids);
+    this.el('chgMode').hidden = !this.isRichCatalog || !this.CAT.allmodel;
+    this.el('chgAnd').hidden = !this.isRichCatalog;
+
+    if (this.isRichCatalog) {
+      this.el('chgAnd').innerHTML = `<option value="">Android ngẫu nhiên</option>` +
+        this.CAT.androids.map((v) => `<option value="${esc(v)}">Android ${esc(v)}</option>`).join('');
+      if (!fromModeChange && sv.and && this.CAT.androids.includes(sv.and)) this.el('chgAnd').value = sv.and;
+    }
+
+    this.fillBrands(fromModeChange ? {} : sv);
+  }
+
+  fillBrands(sv = {}) {
+    if (!this.CAT) return;
+    const andVer = this.isRichCatalog ? this.el('chgAnd').value : '';
+    const hasAnd = (m) => !andVer || (Array.isArray(m.versions) && m.versions.some((v) => v.android === andVer));
+    const brands = this.CAT.brands.map((b) => ({
+      b,
+      count: b.models.filter(hasAnd).length,
+    })).filter((x) => x.count > 0);
+
+    const prev = this.el('chgBrand').value;
+    this.el('chgBrand').innerHTML = `<option value="">Hãng ngẫu nhiên</option>` +
+      brands.map((x) => `<option value="${esc(x.b.brand)}">${esc(x.b.label)} (${x.count})</option>`).join('');
+
+    const pick = sv.brand || prev;
+    if (pick && brands.some((x) => x.b.brand === pick)) this.el('chgBrand').value = pick;
+    this.fillModels(sv);
+  }
+
+  fillModels(sv = {}) {
+    if (!this.CAT) return;
+    const bVal = this.el('chgBrand').value;
+    const g = bVal ? this.CAT.brands.find((x) => x.brand === bVal) : null;
+    const andVer = this.isRichCatalog ? this.el('chgAnd').value : '';
+    const hasAnd = (m) => !andVer || (Array.isArray(m.versions) && m.versions.some((v) => v.android === andVer));
+    const ms = g ? g.models.filter(hasAnd) : [];
+
+    const prev = this.el('chgModel').value;
+    this.el('chgModel').innerHTML = `<option value="">Model ngẫu nhiên</option>` +
+      ms.map((m) => {
+        const val = this.isRichCatalog ? m.model : m.key;
+        return `<option value="${esc(val)}">${esc(m.model)}</option>`;
+      }).join('');
+    this.el('chgModel').disabled = !g;
+
+    const pick = sv.model || prev;
+    if (pick && ms.some((m) => (this.isRichCatalog ? m.model : m.key) === pick)) {
+      this.el('chgModel').value = pick;
+    }
+    this.pickSave();
+  }
+
+  pickSave() {
+    try {
+      localStorage.setItem(`tc-chg-${this.key}`, JSON.stringify({
+        mode: this.el('chgMode').value,
+        and: this.el('chgAnd').value,
+        brand: this.el('chgBrand').value,
+        model: this.el('chgModel').value,
+      }));
+    } catch {}
+  }
+
+  pickBody() {
+    if (!this.CAT) return { text: 'ngẫu nhiên', sel: {} };
+    const b = this.el('chgBrand').value;
+    const m = this.el('chgModel').value;
+    const g = b ? this.CAT.brands.find((x) => x.brand === b) : null;
+    const bLabel = g ? g.label : 'Hãng ngẫu nhiên';
+
+    if (this.isRichCatalog) {
+      const md = this.el('chgMode').value || 'deep';
+      const a = this.el('chgAnd').value;
+      const sel = { mode: md };
+      if (b) sel.brand = b;
+      if (m) sel.mname = m;
+      if (a) sel.android = a;
+      return { text: `${md === 'allmodel' ? 'Allmodel' : 'Chuyên sâu'} · ${bLabel} ${m || '(ngẫu nhiên)'}${a ? `, Android ${a}` : ''}`, sel };
+    }
+
+    if (!b) return { text: 'hãng + model ngẫu nhiên', sel: {} };
+    if (!m) return { text: `${bLabel}, model ngẫu nhiên`, sel: { brand: b } };
+    const mOpt = this.el('chgModel').selectedOptions[0]?.textContent || m;
+    return { text: `${bLabel} ${mOpt}`, sel: { model: m } };
+  }
+
+  accName() {
+    const inp = this.el('bkName');
+    const name = inp.value.normalize('NFC').trim();
+    if (!name) { toast('Vui lòng nhập tên acc', true); inp.focus(); return null; }
+    if (name.length > 40) { toast('Tên acc tối đa 40 ký tự', true); return null; }
+    if (!/^[\p{L}\p{N}_-]+$/u.test(name)) { toast('Tên acc chỉ gồm chữ, số, - và _', true); return null; }
+    return name;
+  }
+
+  async sendAcc(type, body, confirmMsg) {
+    let r, j;
+    try {
+      r = await fetch(`${this.apiBase()}/device/${this.deviceId}/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, payload: JSON.stringify(body) }),
+      });
+      j = await r.json().catch(() => ({ ok: false, msg: 'Lỗi ' + r.status }));
+    } catch (e) { toast('Không gửi được lệnh: ' + e.message, true); return; }
+    if (r.status === 401) { location.href = '/'; return; }
+    if (j.exists && confirm(`${j.msg}\n\n${confirmMsg}`)) {
+      return this.sendAcc(type, { ...body, overwrite: true, name: j.name || body.name, auto: false }, confirmMsg);
+    }
+    if (j.suggest) {
+      this.el('bkName').value = j.suggest;
+      this.el('accAuto').checked = false;
+      this.el('bkName').disabled = false;
+      toast(j.msg, true);
+      return;
+    }
+    if (!j.ok) { toast(j.msg || 'Không gửi được lệnh', true); return; }
+    if (j.name) {
+      this.el('bkName').value = j.name;
+      this.el('accAuto').checked = false;
+      this.el('bkName').disabled = false;
+    }
+    this.busy = true;
+    this.busyCmd = j.commandId;
+    this.stopView();
+    this.setOff(BUSY_MSG);
+    toast(`[${this.label}] Đã gửi: ${NAMES[type]}${j.name ? ' — ' + j.name : ''}`);
+    this.BKPAGE = 1;
+  }
+
+  doChange() {
+    const auto = this.el('accAuto').checked;
+    const name = auto ? '' : this.accName();
+    if (!auto && !name) return;
+    const pk = this.pickBody();
+    if (!confirm(`[${this.label}] Change (${pk.text}) — thao tác này sẽ xoá sạch dữ liệu hiện tại trên máy. Tiếp tục?`)) return;
+    this.sendAcc('change', auto ? { auto: true, ...pk.sel } : { name, ...pk.sel }, 'Ghi đè thư mục acc cũ?');
+  }
+
+  doBackup() {
+    const name = this.accName();
+    if (!name) return;
+    this.sendAcc('backup', { name }, 'Xoá data cũ và ghi đè data backup mới?');
+  }
+
+  // ---------- Backups ----------
+  async loadBackups(page) {
+    if (page) this.BKPAGE = page;
+    let j;
+    try {
+      const q = this.BKQ ? `&q=${encodeURIComponent(this.BKQ)}` : '';
+      j = await api(`${this.apiBase()}/device/${this.deviceId}/backups?page=${this.BKPAGE}&size=${this.BKSIZE}${q}`);
+    } catch { return; }
+
+    if (j.items.length === 0 && this.BKPAGE > 1 && j.total > 0) return this.loadBackups(j.pages);
+
+    this.el('quota').textContent = `${gb(j.usedBytes)} / ${gb(j.quotaBytes)} · ${j.backupCount} bản (máy này: ${j.total})`;
+    this.el('quotabar').style.width = (j.quotaBytes ? Math.min(100, (100 * j.usedBytes) / j.quotaBytes) : 0) + '%';
+
+    this.BK = {};
+    for (const b of j.items) this.BK[b.id] = b;
+
+    const onMachine = (b) => !!(this.D && b.serial && this.D.currentSerial && b.serial === this.D.currentSerial);
+    const tbody = this.el('bklist');
+    tbody.innerHTML = j.items.length
+      ? j.items.map((b) => this.renderBackupRowHtml(b, onMachine(b))).join('')
+      : `<tr><td colspan="8" class="mute">Chưa có backup.</td></tr>`;
+
+    for (const node of tbody.querySelectorAll('[data-act]')) {
+      node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
+    }
+
+    let matched = j.items.find(onMachine) || null;
+    if (!matched && this.D?.currentSerial && j.total > j.items.length) {
+      try {
+        const resAll = await api(`${this.apiBase()}/device/${this.deviceId}/backups?page=1&size=20`);
+        matched = (resAll.items || []).find(onMachine) || null;
+        if (matched) this.BK[matched.id] = matched;
+      } catch {}
+    }
+    this.renderActiveAcc(matched);
+
+    const pager = this.el('bkpager');
+    pager.innerHTML = '';
+    if (j.pages > 1) {
+      const prev = document.createElement('button');
+      prev.type = 'button'; prev.className = 'btn sm ghost'; prev.textContent = '‹';
+      prev.disabled = j.page <= 1;
+      prev.addEventListener('click', () => this.loadBackups(j.page - 1));
+      const lbl = document.createElement('span');
+      lbl.className = 'small mute'; lbl.textContent = `Trang ${j.page}/${j.pages}`;
+      const next = document.createElement('button');
+      next.type = 'button'; next.className = 'btn sm ghost'; next.textContent = '›';
+      next.disabled = j.page >= j.pages;
+      next.addEventListener('click', () => this.loadBackups(j.page + 1));
+      pager.append(prev, lbl, next);
+    }
+    if (j.total > 5) {
+      const sel = document.createElement('select');
+      sel.innerHTML = [5, 10, 20, 50].map((n) => `<option value="${n}"${n === this.BKSIZE ? ' selected' : ''}>${n}/trang</option>`).join('');
+      sel.addEventListener('change', (e) => {
+        this.BKSIZE = +e.target.value;
+        try { localStorage.setItem(`tc-bksize-${this.key}`, this.BKSIZE); } catch {}
+        this.loadBackups(1);
+      });
+      pager.appendChild(sel);
+    }
+  }
+
+  renderBackupRowHtml(b, isOnMachine) {
+    const stLabel = b.damaged ? 'Bản lỗi'
+      : b.hasProfile && b.hasData ? 'Đầy đủ'
+      : b.hasProfile ? 'Chỉ định danh'
+      : b.hasData ? 'Chỉ dữ liệu' : 'Trống';
+    return `<tr>
+      <th><div>${esc(b.name)}</div><div class="small mute">${esc(dt(b.createdAt))}</div>${b.shopeeUser ? `<div class="small mute">Shopee: ${esc(b.shopeeUser)}</div>` : ''}</th>
+      <td class="mono small nowrap">${esc(b.serial || '—')}</td>
+      <td class="nowrap">${esc(b.model || '—')}${b.android ? `<div class="small mute">A${esc(b.android)}</div>` : ''}</td>
+      <td>${b.restoreCount || 0}</td>
+      <td class="nowrap"><b>${stLabel}</b><div class="small mute">${b.hasData ? mb(b.sizeBytes) : '—'}</div></td>
+      <td class="bknote" data-act="note" data-bid="${b.id}">${b.note ? esc(b.note) : '<span class="mute">+ ghi chú</span>'}</td>
+      <td class="nowrap">${b.hasCookie ? `<button type="button" class="btn sm soft" data-act="ck" data-bid="${b.id}">Xem</button>` : '—'}${isOnMachine ? ` <button type="button" class="btn sm ghost" data-act="rck" data-bid="${b.id}">🔄</button>` : ''}</td>
+      <td><div class="bkbtns">${b.hasData && !b.locked ? `<button type="button" class="btn sm soft" data-act="res" data-bid="${b.id}">Restore</button>` : ''}<button type="button" class="btn sm danger" data-act="del" data-bid="${b.id}">Xoá</button></div></td>
+    </tr>`;
+  }
+
+  handleBackupAct(act, bid) {
+    if (act === 'nextAcc') openNextAccModal(this);
+    else if (act === 'note') this.editNote(bid);
+    else if (act === 'ck') this.showCookie(bid);
+    else if (act === 'rck') this.refreshCookie(bid);
+    else if (act === 'res') this.restoreBk(bid);
+    else if (act === 'del') this.delBk(bid);
+  }
+
+  renderActiveAcc(b) {
+    const box = this.el('qAccBox');
+    if (!box) return;
+    if (!b) {
+      box.innerHTML = `
+        <div class="q-acc-foot">
+          <span class="small mute">Chưa có dòng acc Backup nào khớp Serial hiện tại trên máy.</span>
+          <span class="sp"></span>
+          <button type="button" class="btn sm soft" data-act="nextAcc">Acc tiếp theo</button>
+        </div>
+      `;
+      box.querySelector('[data-act="nextAcc"]')?.addEventListener('click', () => this.handleBackupAct('nextAcc', 0));
+      return;
+    }
+    const stText = b.damaged ? 'Bản lỗi'
+      : b.hasProfile && b.hasData ? 'Đầy đủ'
+      : b.hasProfile ? 'Chỉ định danh'
+      : b.hasData ? 'Chỉ dữ liệu' : 'Trống';
+    const stCls = b.damaged ? 'bad' : (b.hasProfile && b.hasData ? 'ok' : 'warn');
+
+    box.innerHTML = `
+      <div class="q-acc-head">
+        <b class="small">${esc(b.name)}</b>
+        <span class="pill ${stCls}">${esc(stText)}</span>
+        <span class="mono small mute">${esc(b.serial || '—')}</span>
+        <span class="small mute">${esc(b.model || '—')}${b.android ? ` · A${esc(b.android)}` : ''}</span>
+        ${b.shopeeUser ? `<span class="small mute">Shopee: ${esc(b.shopeeUser)}</span>` : ''}
+        <span class="sp"></span>
+        <span class="small mute">${b.hasData ? mb(b.sizeBytes) : '—'} · Lượt ${b.restoreCount || 0}</span>
+      </div>
+      <div class="q-acc-foot">
+        <span class="small bknote" data-act="note" data-bid="${b.id}">${b.note ? esc(b.note) : '<span class="mute">+ ghi chú</span>'}</span>
+        <span class="sp"></span>
+        <button type="button" class="btn sm soft" data-act="nextAcc">Acc tiếp theo</button>
+        ${b.hasCookie ? `<button type="button" class="btn sm soft" data-act="ck" data-bid="${b.id}">Xem</button>` : ''}
+        <button type="button" class="btn sm ghost" data-act="rck" data-bid="${b.id}" title="Đọc cookie mới nhất từ máy">🔄</button>
+        ${b.hasData && !b.locked ? `<button type="button" class="btn sm soft" data-act="res" data-bid="${b.id}">Restore</button>` : ''}
+        <button type="button" class="btn sm danger" data-act="del" data-bid="${b.id}">Xoá</button>
+      </div>
+    `;
+    for (const node of box.querySelectorAll('[data-act]')) {
+      node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
+    }
+  }
+
+  async editNote(bid) {
+    const b = this.BK[bid];
+    if (!b) return;
+    const v = prompt(`Ghi chú cho "${b.name}":`, b.note || '');
+    if (v === null) return;
+    try {
+      await post(`${this.apiBase()}/device/${this.deviceId}/backups/${bid}/note`, { note: v.slice(0, 200) });
+      b.note = v.trim();
+      toast(`[${this.label}] Đã lưu ghi chú`);
+      this.loadBackups();
+      if ($('nextAccModal').open && appState.nextAccTarget === this) renderNextAccRows();
+    } catch (e) { this.errToast(e); }
+  }
+
+  async showCookie(bid) {
+    const b = this.BK[bid];
+    if (!b) return;
+    $('ckTitle').textContent = `[${this.label}] Cookie — ${b.name}`;
+    $('ckInfo').textContent = 'Đang đọc…';
+    $('ckText').value = '';
+    $('ckModal').showModal();
+    try {
+      const j = await api(`${this.apiBase()}/device/${this.deviceId}/backups/${bid}/cookie`);
+      $('ckInfo').textContent = [j.shopeeUser ? `Tài khoản: ${j.shopeeUser}` : '', j.userId ? `ID: ${j.userId}` : ''].filter(Boolean).join(' · ');
+      $('ckText').value = j.cookie || '';
+    } catch (e) { $('ckInfo').textContent = e.message; }
+  }
+
+  async refreshCookie(bid) {
+    const b = this.BK[bid];
+    if (!b || !confirm(`[${this.label}] Đọc cookie mới nhất của "${b.name}"? Máy sẽ khởi động lại.`)) return;
+    try {
+      const j = await post(`${this.apiBase()}/device/${this.deviceId}/backups/${bid}/refresh-cookie`, {});
+      this.CKWAIT = j.commandId;
+      this.CKBK = bid;
+      this.busy = true;
+      this.busyCmd = j.commandId;
+      this.stopView();
+      this.setOff('Đang đọc cookie mới — máy khởi động lại…');
+      if ($('nextAccModal').open) $('nextAccModal').close();
+    } catch (e) { this.errToast(e); }
+  }
+
+  restoreBk(bid) {
+    const b = this.BK[bid];
+    if (!b || !confirm(`[${this.label}] Restore "${b.name}"? Dữ liệu hiện tại trên máy sẽ bị thay thế.`)) return;
+    this.cmd('restore', { backupId: b.id });
+    if ($('nextAccModal').open) $('nextAccModal').close();
+  }
+
+  async delBk(bid) {
+    const b = this.BK[bid];
+    if (!b || !confirm(`[${this.label}] Xoá backup "${b.name}"?`)) return;
+    try {
+      await post(`${this.apiBase()}/device/${this.deviceId}/backups/${bid}/delete`);
+      toast(`[${this.label}] Đã xoá backup`);
+      appState.nextAccItems = appState.nextAccItems.filter((x) => x.id !== bid);
+      if ($('nextAccModal').open && appState.nextAccTarget === this) renderNextAccRows();
+      this.loadBackups();
+    } catch (e) { this.errToast(e); }
+  }
+
+  // ---------- AutoCreat ----------
+  renderAuto(a) {
+    this.AUTO = a || { running: false };
+    const A = this.AUTO;
+    const b = this.el('autoBtn'), st = this.el('autoSt');
+    if (!A.running) {
+      b.textContent = '⚡ AutoCreat';
+      b.disabled = false;
+      st.innerHTML = `<span class="mute">${esc(A.last || 'AutoCreat chưa chạy')}</span>`;
+      return;
+    }
+    b.textContent = A.stopReq ? '⏳ Đang dừng…' : '⏹ Dừng AutoCreat';
+    b.disabled = !!A.stopReq;
+    st.innerHTML = `<b>Đang chạy:</b> ${esc(A.name)} ${A.stepNo ? `(Bước ${A.stepNo}/${A.stepTotal}: ${esc(A.step)})` : ''}`;
+  }
+
+  async loadAuto() {
+    try { this.renderAuto(await api(`${this.apiBase()}/device/${this.deviceId}/auto`)); } catch {}
+  }
+
+  async autoToggle() {
+    if (this.AUTO.running) {
+      if (!confirm(`[${this.label}] Dừng AutoCreat sau khi xong acc đang chạy?`)) return;
+      try { await post(`${this.apiBase()}/device/${this.deviceId}/auto/stop`); } catch (e) { this.errToast(e); }
+      return;
+    }
+    const auto = this.el('accAuto').checked;
+    const name = auto ? '' : this.accName();
+    if (!auto && !name) return;
+
+    appState.acTarget = this;
+    appState.acBody = { name, auto, overwrite: false };
+    await this.loadProxy();
+    const PX = this.PX;
+    const has = !!(PX?.has && PX.state !== 'removing');
+    $('acTitle').textContent = `Cấu hình AutoCreat — ${this.label} (#${this.deviceId})`;
+    $('acInfo').textContent = (auto ? 'Tự đặt tên liên tục.' : `Tạo 1 acc "${name}".`) + ` Máy giả: ${this.pickBody().text}.`;
+    $('acWifi').checked = true; $('acInsS').checked = true; $('acInsT').checked = false;
+    $('acOpenS').checked = true; $('acOpenT').checked = false;
+    $('acPxOwn').checked = has; $('acPxShared').checked = !has;
+    $('acPxOwn').disabled = !(PX && PX.rented);
+    $('acPxText').value = ''; $('acLink').value = ''; $('acLinkClear').checked = false;
+    $('acPxProto').value = has && PX.protocol === 'socks5' ? 'socks5' : 'http';
+    $('acPxSaved').textContent = has ? `Đang lưu: ${PX.host}:${PX.port}` : '';
+    $('acLinkClearRow').hidden = !(has && PX.changeHost);
+    acSync();
+    $('acModal').showModal();
+  }
+
+  async autoStart(body) {
+    let r, j;
+    try {
+      r = await fetch(`${this.apiBase()}/device/${this.deviceId}/auto/start`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      j = await r.json().catch(() => ({ ok: false, msg: 'Lỗi ' + r.status }));
+    } catch (e) { toast('Không gửi được lệnh: ' + e.message, true); return; }
+    if (j.exists && confirm(`${j.msg}\n\nGhi đè thư mục acc cũ?`)) {
+      return this.autoStart({ ...body, name: j.name, auto: false, overwrite: true });
+    }
+    if (!j.ok) { toast(j.msg || 'Không chạy được AutoCreat', true); this.loadAuto(); return; }
+    toast(`[${this.label}] Đã bắt đầu AutoCreat — ${j.name}`);
+    this.BKPAGE = 1;
+    setTimeout(() => this.loadProxy(), 800);
+  }
+
+  // ---------- SignalR Hub ----------
+  initHub() {
+    if (this.hub) { try { this.hub.stop(); } catch {} }
+    const hub = new signalR.HubConnectionBuilder()
+      .withUrl(`/rt/${this.key}/hub`)
+      .withAutomaticReconnect([0, 1000, 3000, 5000, 10000])
+      .build();
+    this.hub = hub;
+
+    hub.on('commandLog', (_cid, line) => this.logln(line));
+    hub.on('commandStatus', (cid, status, result) => {
+      if (status === 'sent') this.logsep();
+      this.logln(result || '', status === 'done' ? 'ok' : status === 'failed' ? 'bad' : '');
+      if (status === 'done' || status === 'failed') setTimeout(() => this.loadProxy(), 800);
+      if (cid === this.CKWAIT && (status === 'done' || status === 'failed')) {
+        const bk = this.CKBK; this.CKWAIT = 0; this.CKBK = 0; this.loadBackups();
+        if (status === 'done') { toast(`[${this.label}] Đã đọc cookie mới`); setTimeout(() => this.showCookie(bk), 600); }
+        else toast(result || 'Chưa đọc được cookie', true);
+      }
+      if (this.busy && cid === this.busyCmd && (status === 'done' || status === 'failed')) {
+        this.busy = false; this.busyCmd = 0;
+        setTimeout(() => this.startView(), 2500);
+      }
+    });
+    hub.on('autoState', (a) => this.renderAuto(a));
+    hub.on('deviceEvent', (level, source, msg) => this.logln(`[${source}] ${msg}`, level === 'error' ? 'bad' : ''));
+    hub.on('deviceUpdated', async (devId) => {
+      if (devId != +this.deviceId) return;
+      const was = this.D?.status;
+      await this.loadDevice();
+      this.loadBackups();
+      this.loadProxy();
+      if (this.viewOn && !this.P && (was !== this.D?.status || this.retryT)) {
+        clearTimeout(this.retryT);
+        this.retryT = null;
+        this.VFAIL = 0;
+        this.startView();
+      }
+    });
+
+    const startHub = async () => {
+      try {
+        await hub.start();
+        this.setHubPill('Hub: Kết nối', 'pill ok');
+        await hub.invoke('WatchDevice', +this.deviceId);
+      } catch {
+        this.setHubPill('Hub: Thử lại…', 'pill warn');
+        setTimeout(startHub, 4000);
+      }
+    };
+    hub.onreconnecting(() => {
+      this.setHubPill('Hub: Đang nối…', 'pill warn');
+    });
+    hub.onreconnected(() => {
+      this.setHubPill('Hub: Kết nối', 'pill ok');
+      hub.invoke('WatchDevice', +this.deviceId).catch(() => {});
+      this.loadAuto();
+    });
+    startHub();
+  }
+
+  async reloadAll() {
+    this.stopView();
+    if (await this.loadDevice()) {
+      this.loadBackups();
+      this.loadAuto();
+      this.loadProxy();
+      this.loadCat();
+      await this.loadHistory();
+      this.initHub();
+      this.startView();
+    }
+  }
+
+  dispose() {
+    this.stopView();
+    if (this.hub) { try { this.hub.stop(); } catch {} this.hub = null; }
+  }
+}
+
+// ---------- Shared Modals ----------
+window.acSync = () => {
+  const own = $('acPxOwn').checked;
+  $('acPxBox').hidden = !own;
+  if (own) $('acWifi').checked = true;
+  $('acWifi').disabled = own;
+  $('acWifiNote').textContent = own ? 'cần cho proxy riêng' : '';
+  const lock = (o, i, n) => {
+    if ($(o).checked) $(i).checked = true;
+    $(i).disabled = $(o).checked;
+    $(n).textContent = $(o).checked ? 'cần để mở app' : '';
+  };
+  lock('acOpenS', 'acInsS', 'acInsSNote');
+  lock('acOpenT', 'acInsT', 'acInsTNote');
+};
+
+window.acGo = () => {
+  const slot = appState.acTarget;
+  if (!slot) return;
+  const own = $('acPxOwn').checked;
+  const txt = $('acPxText').value.trim();
+  if (own && !txt && !(slot.PX?.has && slot.PX.state !== 'removing')) {
+    toast('Nhập proxy riêng hoặc chọn Dùng chung', true);
+    return;
+  }
+  $('acModal').close();
+  slot.autoStart({
+    ...appState.acBody,
+    ...slot.pickBody().sel,
+    wifi: $('acWifi').checked,
+    installShopee: $('acInsS').checked,
+    installTiktok: $('acInsT').checked,
+    openShopee: $('acOpenS').checked,
+    openTiktok: $('acOpenT').checked,
+    proxyMode: own ? 'own' : 'shared',
+    proxyProtocol: $('acPxProto').value,
+    proxyText: own ? txt : '',
+    changeUrl: own ? $('acLink').value.trim() : '',
+    clearChangeUrl: own && $('acLinkClear').checked,
+  });
+};
+
+window.copyCookie = async () => {
+  const t = $('ckText').value;
+  if (!t) return;
+  try { await navigator.clipboard.writeText(t); toast('Đã sao chép cookie'); }
+  catch { $('ckText').select(); toast('Nhấn Ctrl+C để sao chép'); }
+};
+
+function renderNextAccRows() {
+  const slot = appState.nextAccTarget;
+  const tbody = $('nextAccList');
+  const countEl = $('nextAccCount');
+  if (!slot || !tbody) return;
+
+  const q = ($('nextAccFilter')?.value || '').trim().toLowerCase();
+  const list = appState.nextAccItems.filter((b) => {
+    if (!q) return true;
+    return [b.name, b.serial, b.model, b.note, b.shopeeUser].some((v) => v && String(v).toLowerCase().includes(q));
+  });
+
+  if (countEl) {
+    countEl.textContent = `${list.length} acc (Lượt = 0)`;
+    countEl.className = 'pill ' + (list.length ? 'ok' : 'warn');
+  }
+
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="mute">Không có acc nào có Lượt = 0.</td></tr>';
+    return;
+  }
+
+  const onMachine = (b) => !!(slot.D && b.serial && slot.D.currentSerial && b.serial === slot.D.currentSerial);
+  tbody.innerHTML = list.map((b) => slot.renderBackupRowHtml(b, onMachine(b))).join('');
+  for (const node of tbody.querySelectorAll('[data-act]')) {
+    node.addEventListener('click', () => slot.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
+  }
+}
+
+async function scanNextAcc(slot) {
+  const tbody = $('nextAccList');
+  const countEl = $('nextAccCount');
+  const btn = $('nextAccScanBtn');
+  if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="mute">Đang quét tất cả backup có Lượt = 0…</td></tr>';
+  if (countEl) { countEl.textContent = 'Đang quét…'; countEl.className = 'pill warn'; }
+  if (btn) btn.disabled = true;
+
+  try {
+    const first = await api(`${slot.apiBase()}/device/${slot.deviceId}/backups?page=1&size=50`);
+    const all = [...(first.items || [])];
+    const totalPages = Math.min(Number(first.pages || 1), 12);
+    if (totalPages > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, i) =>
+          api(`${slot.apiBase()}/device/${slot.deviceId}/backups?page=${i + 2}&size=50`).catch(() => ({ items: [] }))
+        )
+      );
+      for (const r of rest) all.push(...(r.items || []));
+    }
+
+    const zeroList = all.filter((b) => Number(b.restoreCount || 0) === 0);
+    for (const b of zeroList) slot.BK[b.id] = b;
+    appState.nextAccItems = zeroList;
+    renderNextAccRows();
+  } catch (e) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="8" class="mute">Lỗi quét dữ liệu: ${esc(e.message)}</td></tr>`;
+    if (countEl) { countEl.textContent = 'Lỗi'; countEl.className = 'pill bad'; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openNextAccModal(slot) {
+  appState.nextAccTarget = slot;
+  appState.nextAccItems = [];
+  $('nextAccTitle').textContent = `Acc tiếp theo (Lượt = 0) — ${slot.label} (#${slot.deviceId})`;
+  $('nextAccFilter').value = '';
+  $('nextAccModal').showModal();
+  scanNextAcc(slot);
+}
+
+$('nextAccScanBtn')?.addEventListener('click', () => {
+  if (appState.nextAccTarget) scanNextAcc(appState.nextAccTarget);
+});
+$('nextAccFilter')?.addEventListener('input', () => renderNextAccRows());
+
+// ---------- Rotating Proxy Row List Panel ----------
+const rotatingIds = new Set();
+
+function fmtTime(ms) {
+  return ms ? new Date(ms).toLocaleTimeString('vi-VN', { hour12: false }) : '—';
+}
+
+function fmtCountdown(msLeft) {
+  const sec = Math.max(0, Math.ceil(msLeft / 1000));
+  return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+function computeNextRotateAt(px) {
+  let nextAt = px.nextRotateAt;
+  if (!nextAt && px.rotateInterval > 0) {
+    const baseMs = px.lastRotatedAt || (px.changeIpAt ? new Date(px.changeIpAt).getTime() : null) || (px.updatedAt ? new Date(px.updatedAt).getTime() : null);
+    if (baseMs && Number.isFinite(baseMs)) {
+      const iv = px.rotateInterval * 60 * 1000;
+      nextAt = baseMs + iv;
+      while (nextAt <= Date.now()) nextAt += iv;
+    }
+  }
+  return nextAt;
+}
+
+function nextRotateHtml(px) {
+  const nextAt = computeNextRotateAt(px);
+  if (nextAt && nextAt > Date.now()) {
+    return `<b>Còn ${fmtCountdown(nextAt - Date.now())}</b> <span class="small mute">(${fmtTime(nextAt)})</span>`;
+  }
+  return `<span style="color:var(--ok);font-weight:600">Sẵn sàng xoay ngay</span>`;
+}
+
+function renderRotCountdowns() {
+  for (const px of appState.rotItems) {
+    const html = nextRotateHtml(px);
+    for (const cell of document.querySelectorAll(`[data-rot-next="${CSS.escape(String(px.id))}"]`)) {
+      cell.innerHTML = html;
+    }
+  }
+}
+
+function syncMatchedRotAreas() {
+  for (const slot of appState.slots.values()) slot.renderMatchedRot();
+}
+
+setInterval(renderRotCountdowns, 1000);
+
+function renderRotTable() {
+  const tbody = $('rotList');
+  const countPill = $('rotCountPill');
+  const items = appState.rotItems || [];
+  if (countPill) {
+    countPill.textContent = `${items.length} proxy`;
+    countPill.className = 'pill ' + (items.length ? 'ok' : 'warn');
+  }
+  if (!tbody) return;
+
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="9" class="mute">Chưa có proxy xoay nào.</td></tr>';
+    syncMatchedRotAreas();
+    return;
+  }
+
+  tbody.innerHTML = items.map((px) => {
+    const active = String(px.statusName || '').toLowerCase() === 'completed';
+    const stText = active ? 'Hoạt động' : (px.statusName || 'Sẵn sàng');
+    const stCls = active ? 'ok' : 'warn';
+    const fixedStr = px.fixedProxy || px.proxyString || (px.port ? `${px.ip}:${px.port}` : (px.ip || '—'));
+    const ipHtml = px.ip
+      ? `<div>${esc(px.ip)}</div>${px.prevIp ? `<div class="small mute">cũ: ${esc(px.prevIp)}</div>` : ''}`
+      : '—';
+    const cycle = px.rotateInterval > 0 ? `Mỗi ${px.rotateInterval} phút` : (px.ttlSec ? `Cooldown ${px.ttlSec}s` : 'Thủ công');
+    const lastMs = px.lastRotatedAt || (px.changeIpAt ? new Date(px.changeIpAt).getTime() : null) || (px.updatedAt ? new Date(px.updatedAt).getTime() : null);
+    const lastStr = lastMs ? dt(new Date(lastMs).toISOString()) : '—';
+    const expStr = px.expiredAt ? dt(px.expiredAt) : '—';
+    const busy = rotatingIds.has(String(px.id));
+
+    return `<tr data-rot-row="${esc(px.id)}">
+      <th class="nowrap">${esc(px.code)} · ${esc(px.protocol)}</th>
+      <td class="nowrap"><span class="pill ${stCls}">${esc(stText)}</span></td>
+      <td class="mono small rot-fixed-cell">${esc(fixedStr)}</td>
+      <td class="mono small nowrap">${ipHtml}</td>
+      <td class="nowrap">${esc(cycle)}</td>
+      <td class="small">${esc(lastStr)}</td>
+      <td class="nowrap" data-rot-next="${esc(px.id)}">${nextRotateHtml(px)}</td>
+      <td class="small">${esc(expStr)}</td>
+      <td>
+        <div class="bkbtns">
+          <button type="button" class="btn sm" data-rot-act="rotate" data-rot-id="${esc(px.id)}" ${busy ? 'disabled' : ''}>${busy ? '⏳ Đang xoay…' : '↻ Xoay'}</button>
+          <button type="button" class="btn sm soft" data-rot-act="copy" data-rot-id="${esc(px.id)}" ${fixedStr && fixedStr !== '—' ? '' : 'disabled'}>Copy</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+
+  for (const btn of tbody.querySelectorAll('[data-rot-act]')) {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.rotId;
+      if (btn.dataset.rotAct === 'rotate') rotateRotById(id);
+      else if (btn.dataset.rotAct === 'copy') copyRotById(id);
+    });
+  }
+  syncMatchedRotAreas();
+}
+
+async function loadRotProxies() {
+  const pill = $('rotCountPill');
+  try {
+    const j = await api('/api/rot-proxy/list');
+    appState.rotItems = j.items || [];
+    renderRotTable();
+  } catch (e) {
+    if (pill) { pill.textContent = 'Lỗi API'; pill.className = 'pill bad'; }
+    toast(`Proxy xoay: ${e.message}`, true);
+  }
+}
+window.loadRotProxies = loadRotProxies;
+
+async function rotateRotById(id) {
+  const px = appState.rotItems.find((x) => String(x.id) === String(id));
+  if (!px || rotatingIds.has(String(id))) return;
+  rotatingIds.add(String(id));
+  renderRotTable();
+
+  try {
+    const j = await post(`/api/rot-proxy/${encodeURIComponent(px.id)}/rotate`, {});
+    if (j.ok) {
+      px.prevIp = px.ip;
+      if (j.ip) px.ip = j.ip;
+      if (!px.fixedProxy && j.proxy) px.proxyString = j.proxy;
+      if (j.lastRotatedAt) px.lastRotatedAt = j.lastRotatedAt;
+      if (j.nextRotateAt) px.nextRotateAt = j.nextRotateAt;
+      toast(`Đã xoay proxy ${px.code}: ${j.ip || j.proxy}`);
+      setTimeout(() => { for (const s of appState.slots.values()) s.loadProxy(); }, 1000);
+    } else {
+      if (j.nextRotateAt) px.nextRotateAt = j.nextRotateAt;
+      toast(j.msg || 'Chưa tới lượt xoay tiếp theo', true);
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    rotatingIds.delete(String(id));
+    renderRotTable();
+  }
+}
+
+async function copyRotById(id) {
+  const px = appState.rotItems.find((x) => String(x.id) === String(id));
+  const val = px?.fixedProxy || px?.proxyString;
+  if (!val) return;
+  try { await navigator.clipboard.writeText(val); toast(`Đã sao chép proxy ${px.code}`); }
+  catch { toast('Không thể sao chép vào clipboard', true); }
+}
+
+// ---------- Global Ping Fallback & Auto-Recovery ----------
+setInterval(async () => {
+  if (appState.authRequired && !appState.authenticated) return;
+  for (const s of appState.slots.values()) {
+    if (s.P && s.P.wsPingAlive()) continue;
+    try {
+      const t0 = performance.now();
+      await fetch(`${s.apiBase()}/ping`);
+      s.updatePing(Math.round(performance.now() - t0));
+    } catch {}
+  }
+}, 3000);
+
+window.addEventListener('beforeunload', () => {
+  for (const s of appState.slots.values()) s.dispose();
+});
+window.addEventListener('online', () => {
+  for (const s of appState.slots.values()) {
+    if (s.viewOn && !s.P) s.reconnect();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    for (const s of appState.slots.values()) {
+      if (s.viewOn && !s.P && !s.busy) s.startView();
+    }
+  }
+});
+
+// ---------- Boot ----------
+async function boot() {
+  const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({ nodes: [], authRequired: false, authenticated: true }));
+  appState.authRequired = Boolean(cfg.authRequired);
+  appState.authenticated = Boolean(cfg.authenticated);
+
+  if (cfg.authRequired && !cfg.authenticated) {
+    $('mainWrap').hidden = true;
+    $('userPill').hidden = true;
+    $('logoutBtn').hidden = true;
+    if (!$('authModal').open) $('authModal').showModal();
+    $('localUserInput').focus();
+    return;
+  }
+
+  $('mainWrap').hidden = false;
+  if (cfg.authRequired) {
+    $('userPill').textContent = `👤 ${cfg.username || 'Admin'}`;
+    $('userPill').hidden = false;
+    $('logoutBtn').hidden = false;
+  }
+
+  for (const s of appState.slots.values()) s.dispose();
+  appState.slots.clear();
+  const grid = $('dualGrid');
+  grid.innerHTML = '';
+
+  const nodeList = cfg.nodes?.length ? cfg.nodes : [{ key: 'n1', label: 'Máy 1', deviceId: 48 }];
+  for (const n of nodeList) {
+    const slot = new PhoneSlot(n);
+    appState.slots.set(n.key, slot);
+    grid.appendChild(slot.root);
+  }
+  if (nodeList[0]) setFocusedSlot(nodeList[0].key);
+
+  loadRotProxies();
+  await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
+}
+
+boot();

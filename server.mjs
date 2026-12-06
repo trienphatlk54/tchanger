@@ -1,0 +1,841 @@
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function loadEnv(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!(key in process.env)) process.env[key] = val;
+  }
+}
+
+loadEnv(path.join(__dirname, '.env'));
+
+const PORT = Number(process.env.PORT || 3180);
+const isCloudOrContainer = Boolean(
+  process.env.RENDER ||
+  process.env.RAILWAY_ENVIRONMENT ||
+  process.env.RAILWAY_PROJECT_ID ||
+  process.env.RAILWAY_PUBLIC_DOMAIN ||
+  process.env.FLY_APP_NAME ||
+  process.env.K_SERVICE ||
+  fs.existsSync('/.dockerenv')
+);
+const HOST = process.env.HOST || (isCloudOrContainer ? '0.0.0.0' : '127.0.0.1');
+const TRUST_PROXY =
+  process.env.TRUST_PROXY === '1' ||
+  process.env.TRUST_PROXY === 'true' ||
+  isCloudOrContainer;
+const APP_USER = process.env.APP_USER || '';
+const APP_PASSWORD = process.env.APP_PASSWORD || '';
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const PANDA_API_BASE = (process.env.PANDA_API_BASE || 'https://api.homeproxy.vn').replace(/\/+$/, '');
+const PANDA_API_TOKEN = process.env.PANDA_API_TOKEN || '';
+const PANDA_MERCHANT_ID = process.env.PANDA_MERCHANT_ID || '';
+
+const pandaRotateMeta = new Map();
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function maskBrandText(str) {
+  if (!str || typeof str !== 'string') return str;
+  return str
+    .replace(/https?:\/\/(?:picloud|phonecloud)\.accshopee\.com/gi, '')
+    .replace(/(?:picloud|phonecloud)\.accshopee\.com/gi, 'trienchanger')
+    .replace(/picloud|phonecloud/gi, 'TrienChanger')
+    .replace(/accshopee\.com/gi, 'hệ thống')
+    .replace(/accshopee/gi, 'hệ thống')
+    .replace(/api\.homeproxy\.vn/gi, 'rot-node')
+    .replace(/homeproxy/gi, 'rot-node')
+    .replace(/pandaproxys?/gi, 'rot-node');
+}
+
+const STRIP_KEYS = new Set([
+  'farmId', 'farmName', 'publicHost', 'renterId', 'renterName',
+  'rentalId', 'recoverySerial', 'token',
+]);
+
+function maskJsonDeep(val, nodeKey = null) {
+  if (typeof val === 'string') return maskBrandText(val);
+  if (Array.isArray(val)) return val.map((item) => maskJsonDeep(item, nodeKey));
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (STRIP_KEYS.has(k)) continue;
+      if (nodeKey && k === 'ws' && typeof v === 'string' && v.startsWith('/ws/view/')) {
+        out[k] = v.replace('/ws/view/', `/ws/${nodeKey}/v/`);
+      } else if (nodeKey && k === 'wsCtrl' && typeof v === 'string' && v.startsWith('/ws/ctrl/')) {
+        out[k] = v.replace('/ws/ctrl/', `/ws/${nodeKey}/c/`);
+      } else {
+        out[k] = maskJsonDeep(v, nodeKey);
+      }
+    }
+    return out;
+  }
+  return val;
+}
+
+class UpstreamNode {
+  constructor({ key, label, baseUrl, username, password, defaultDeviceId }) {
+    this.key = key;
+    this.label = label;
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.url = new URL(this.baseUrl);
+    this.wsBase = `${this.url.protocol === 'https:' ? 'wss:' : 'ws:'}//${this.url.host}`;
+    this.username = username;
+    this.password = password;
+    this.defaultDeviceId = Number(defaultDeviceId);
+    this.cookies = new Map();
+    this.loginPromise = null;
+    this.lastLoginAt = 0;
+    this.agent = new https.Agent({
+      keepAlive: true,
+      keepAliveMsecs: 15000,
+      maxSockets: 48,
+      maxFreeSockets: 12,
+    });
+  }
+
+  getCookieHeader() {
+    if (this.cookies.size === 0) return '';
+    return Array.from(this.cookies.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
+  }
+
+  ingestSetCookies(setCookieHeaders) {
+    if (!setCookieHeaders) return;
+    const list = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+    for (const raw of list) {
+      const pair = raw.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq > 0) {
+        const name = pair.slice(0, eq).trim();
+        const val = pair.slice(eq + 1).trim();
+        if (val) this.cookies.set(name, val);
+        else this.cookies.delete(name);
+      }
+    }
+  }
+
+  request(method, reqPath, headers = {}, body = null, attachCookie = true) {
+    return new Promise((resolve, reject) => {
+      const outHeaders = { ...headers };
+      outHeaders.host = this.url.host;
+      outHeaders.origin = this.baseUrl;
+      outHeaders.referer = `${this.baseUrl}/device?id=${this.defaultDeviceId}`;
+      delete outHeaders['accept-encoding'];
+      delete outHeaders.connection;
+
+      if (attachCookie) {
+        const cookie = this.getCookieHeader();
+        if (cookie) outHeaders.cookie = cookie;
+      }
+
+      const req = https.request(
+        {
+          protocol: this.url.protocol,
+          hostname: this.url.hostname,
+          port: this.url.port || 443,
+          path: reqPath,
+          method,
+          headers: outHeaders,
+          agent: this.agent,
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            resolve({
+              statusCode: res.statusCode || 502,
+              headers: res.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+        }
+      );
+
+      req.on('socket', (sock) => sock.setNoDelay(true));
+      req.on('error', reject);
+      req.setTimeout(25000, () => req.destroy(new Error('Upstream request timeout')));
+
+      if (body && body.length > 0) req.write(body);
+      req.end();
+    });
+  }
+
+  async ensureLoggedIn(force = false) {
+    if (!force && this.cookies.size > 0) return;
+    if (this.loginPromise) return this.loginPromise;
+
+    this.loginPromise = (async () => {
+      if (!this.username || !this.password) {
+        throw new Error(`Missing credentials for node ${this.key}`);
+      }
+      const payload = JSON.stringify({ username: this.username, password: this.password });
+      const res = await this.request(
+        'POST',
+        '/api/login',
+        {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+        Buffer.from(payload),
+        false
+      );
+
+      this.ingestSetCookies(res.headers['set-cookie']);
+      let parsed = null;
+      try { parsed = JSON.parse(res.body.toString('utf8')); } catch {}
+      if (res.statusCode !== 200 || !parsed?.ok) {
+        throw new Error(maskBrandText(parsed?.msg || `Upstream login failed (${res.statusCode})`));
+      }
+      this.lastLoginAt = Date.now();
+      console.log(`[auth:${this.key}] Authenticated (${this.username}) -> device #${this.defaultDeviceId}`);
+    })();
+
+    try {
+      await this.loginPromise;
+    } finally {
+      this.loginPromise = null;
+    }
+  }
+}
+
+const nodes = new Map();
+nodes.set(
+  'n1',
+  new UpstreamNode({
+    key: 'n1',
+    label: 'Máy 1',
+    baseUrl: process.env.UPSTREAM_BASE || 'https://picloud.accshopee.com',
+    username: process.env.UPSTREAM_USER || '',
+    password: process.env.UPSTREAM_PASS || '',
+    defaultDeviceId: process.env.DEFAULT_DEVICE_ID || 48,
+  })
+);
+if (process.env.UPSTREAM2_BASE) {
+  nodes.set(
+    'n2',
+    new UpstreamNode({
+      key: 'n2',
+      label: 'Máy 2',
+      baseUrl: process.env.UPSTREAM2_BASE,
+      username: process.env.UPSTREAM2_USER || process.env.UPSTREAM_USER || '',
+      password: process.env.UPSTREAM2_PASS || process.env.UPSTREAM_PASS || '',
+      defaultDeviceId: process.env.DEFAULT_DEVICE2_ID || 19,
+    })
+  );
+}
+
+function readRequestBody(req, maxBytes = 2 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// Local account authentication with timing-safe verification & rate limiting
+const loginAttempts = new Map();
+
+function safeEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a ?? '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b ?? '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function getClientIp(req) {
+  if (TRUST_PROXY) {
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim();
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function isHttpsRequest(req) {
+  if (req.socket?.encrypted) return true;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return proto === 'https';
+}
+
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || now - rec.firstAt > 5 * 60 * 1000) return true;
+  return rec.count < 10;
+}
+
+function recordFailedLogin(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip);
+  if (!rec || now - rec.firstAt > 5 * 60 * 1000) {
+    loginAttempts.set(ip, { count: 1, firstAt: now });
+  } else {
+    rec.count += 1;
+  }
+}
+
+function signAuthToken(username) {
+  const exp = Date.now() + 7 * 24 * 3600 * 1000;
+  const payload = Buffer.from(JSON.stringify({ u: username, exp })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+function getAuthSession(req) {
+  const raw = req.headers.cookie || '';
+  const m = raw.match(/(?:^|;\s*)cr_auth=([^;]+)/);
+  if (!m) return null;
+  const parts = decodeURIComponent(m[1]).split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!data || Number(data.exp) < Date.now()) return null;
+    return { username: data.u || APP_USER || 'Admin' };
+  } catch {
+    return null;
+  }
+}
+
+function verifyAuthCookie(req) {
+  if (!APP_PASSWORD) return true;
+  return Boolean(getAuthSession(req));
+}
+
+function sendJson(res, status, obj) {
+  const buf = Buffer.from(JSON.stringify(obj));
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(buf);
+}
+
+function serveStatic(req, res, pathname) {
+  let target = pathname === '/' || pathname === '/device' ? '/index.html' : pathname;
+  if (target === '/login') target = '/login.html';
+
+  if (APP_PASSWORD && !verifyAuthCookie(req)) {
+    if (target === '/index.html' || target === '/login.html') {
+      target = '/login.html';
+    } else if (target !== '/app.css') {
+      res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Unauthorized');
+      return;
+    }
+  }
+
+  const safePath = path.normalize(target).replace(/^(\.\.(\/|\\|$))+/, '');
+  const fullPath = path.join(PUBLIC_DIR, safePath);
+  if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+    return;
+  }
+  const ext = path.extname(fullPath).toLowerCase();
+  const data = fs.readFileSync(fullPath);
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Content-Length': data.length,
+    'Cache-Control': ext === '.html' || ext === '.js' ? 'no-store' : 'public, max-age=300',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(data);
+}
+
+function mapNodeUpstreamPath(nodeKey, pathname) {
+  const apiPrefix = `/api/nodes/${nodeKey}/`;
+  if (pathname.startsWith(apiPrefix)) {
+    const rest = pathname.slice(apiPrefix.length);
+    if (rest === 'stream/open') return '/api/view/open';
+    if (rest === 'models') return '/api/catalog/models';
+    if (rest === 'ping') return '/api/ping';
+    if (rest.startsWith('info/')) return '/api/device/' + rest.slice('info/'.length);
+    if (rest.startsWith('device/')) return '/api/device/' + rest.slice('device/'.length);
+    return '/api/' + rest;
+  }
+  const rtPrefix = `/rt/${nodeKey}/hub`;
+  if (pathname === rtPrefix || pathname.startsWith(rtPrefix + '/')) {
+    return '/hub/farm' + pathname.slice(rtPrefix.length);
+  }
+  const wsViewPrefix = `/ws/${nodeKey}/v/`;
+  if (pathname.startsWith(wsViewPrefix)) {
+    return '/ws/view/' + pathname.slice(wsViewPrefix.length);
+  }
+  const wsCtrlPrefix = `/ws/${nodeKey}/c/`;
+  if (pathname.startsWith(wsCtrlPrefix)) {
+    return '/ws/ctrl/' + pathname.slice(wsCtrlPrefix.length);
+  }
+  return pathname;
+}
+
+async function handleNodeProxy(node, req, res, reqUrl) {
+  const fullPath = mapNodeUpstreamPath(node.key, reqUrl.pathname) + reqUrl.search;
+  const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readRequestBody(req);
+
+  const forwardHeaders = {};
+  for (const [k, v] of Object.entries(req.headers)) {
+    const lk = k.toLowerCase();
+    if (['host', 'cookie', 'origin', 'referer', 'connection', 'content-length', 'accept-encoding'].includes(lk)) continue;
+    forwardHeaders[lk] = v;
+  }
+  if (body && body.length > 0) forwardHeaders['content-length'] = String(body.length);
+
+  await node.ensureLoggedIn(false);
+  let up = await node.request(req.method, fullPath, forwardHeaders, body, true);
+  node.ingestSetCookies(up.headers['set-cookie']);
+
+  if (up.statusCode === 401) {
+    await node.ensureLoggedIn(true);
+    up = await node.request(req.method, fullPath, forwardHeaders, body, true);
+    node.ingestSetCookies(up.headers['set-cookie']);
+  }
+
+  const outHeaders = { 'Cache-Control': 'no-store' };
+  const ct = up.headers['content-type'];
+  if (ct) outHeaders['Content-Type'] = ct;
+
+  let responseBody = up.body;
+  if (ct && ct.includes('application/json')) {
+    try {
+      const json = maskJsonDeep(JSON.parse(responseBody.toString('utf8')), node.key);
+      responseBody = Buffer.from(JSON.stringify(json));
+    } catch {}
+  }
+
+  outHeaders['Content-Length'] = responseBody.length;
+  res.writeHead(up.statusCode, outHeaders);
+  res.end(responseBody);
+}
+
+function handleSseProxy(node, req, res, reqUrl) {
+  const fullPath = mapNodeUpstreamPath(node.key, reqUrl.pathname) + reqUrl.search;
+  const upReq = https.request(
+    {
+      protocol: node.url.protocol,
+      hostname: node.url.hostname,
+      port: node.url.port || 443,
+      path: fullPath,
+      method: 'GET',
+      headers: {
+        host: node.url.host,
+        origin: node.baseUrl,
+        accept: 'text/event-stream',
+        cookie: node.getCookieHeader(),
+      },
+      agent: node.agent,
+    },
+    (upRes) => {
+      res.writeHead(upRes.statusCode || 200, {
+        'Content-Type': upRes.headers['content-type'] || 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+      });
+      upRes.pipe(res);
+    }
+  );
+  upReq.on('error', () => {
+    if (!res.headersSent) res.writeHead(502);
+    res.end();
+  });
+  req.on('close', () => upReq.destroy());
+  upReq.end();
+}
+
+async function pandaFetch(apiPath) {
+  if (!PANDA_API_TOKEN) throw new Error('Chưa cấu hình PANDA_API_TOKEN');
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${PANDA_API_TOKEN}`,
+  };
+  if (PANDA_MERCHANT_ID) headers['x-merchant-id'] = PANDA_MERCHANT_ID;
+  const r = await fetch(`${PANDA_API_BASE}${apiPath}`, { headers });
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: r.status, ok: r.ok, json, text };
+}
+
+function normalizeRotProxy(item) {
+  const px = item.proxy || {};
+  const ipObj = px.ipaddress || {};
+  const meta = pandaRotateMeta.get(String(item.id)) || {};
+  const rotateInterval = Number(px.rotateInterval || 0);
+  const ttlSec = ipObj.ttl != null ? Number(ipObj.ttl) : null;
+  const changeIpAtMs = ipObj.changeIpAt ? new Date(ipObj.changeIpAt).getTime() : null;
+  const lastRotatedAt = meta.lastRotatedAt || (Number.isFinite(changeIpAtMs) ? changeIpAtMs : null);
+  let nextRotateAt = meta.nextRotateAt || null;
+
+  if (!nextRotateAt && lastRotatedAt) {
+    if (rotateInterval > 0) nextRotateAt = lastRotatedAt + rotateInterval * 60 * 1000;
+    else if (ttlSec && ttlSec > 0) nextRotateAt = lastRotatedAt + ttlSec * 1000;
+  }
+
+  const fixedHost = ipObj.ip && px.port ? `${ipObj.ip}:${px.port}` : '';
+  const fixedProxy = ipObj.ip && px.port ? `${ipObj.ip}:${px.port}:${px.username || ''}:${px.password || ''}` : '';
+
+  return {
+    id: item.id,
+    code: item.code || String(item.id),
+    protocol: (item.protocol || px.protocol || 'HTTP').toUpperCase(),
+    ip: meta.lastIp || ipObj.ip || '',
+    prevIp: item.prevIp || ipObj.prevIp || null,
+    port: px.port || null,
+    username: px.username || '',
+    password: px.password || '',
+    location: ipObj.location || '',
+    rotateInterval,
+    ttlSec,
+    changeIpAt: ipObj.changeIpAt || null,
+    updatedAt: ipObj.updatedAt || item.updatedAt || null,
+    expiredAt: item.expiredAt || null,
+    statusName: item.status?.name || '',
+    lastRotatedAt,
+    nextRotateAt,
+    fixedHost,
+    fixedProxy,
+    proxyString: fixedProxy || meta.lastProxyString || '',
+  };
+}
+
+const server = http.createServer(async (req, res) => {
+  req.socket.setNoDelay(true);
+  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const p = reqUrl.pathname;
+
+  try {
+    if (p === '/api/health') {
+      const ready = Array.from(nodes.values()).every((n) => n.cookies.size > 0);
+      return sendJson(res, 200, { ok: true, upstreamReady: ready, nodeCount: nodes.size });
+    }
+
+    if (p === '/api/config') {
+      const auth = getAuthSession(req);
+      const authed = verifyAuthCookie(req);
+      return sendJson(res, 200, {
+        authRequired: Boolean(APP_PASSWORD),
+        authenticated: authed,
+        username: auth?.username || (APP_PASSWORD ? null : (APP_USER || 'Admin')),
+        nodes: authed
+          ? Array.from(nodes.values()).map((n) => ({
+              key: n.key,
+              label: n.label,
+              deviceId: n.defaultDeviceId,
+            }))
+          : [],
+      });
+    }
+
+    if (p === '/api/local-auth/login' && req.method === 'POST') {
+      const clientIp = getClientIp(req);
+      if (!checkRateLimit(clientIp)) {
+        return sendJson(res, 429, { ok: false, msg: 'Thử sai quá nhiều lần, vui lòng đợi vài phút' });
+      }
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      const userOk = !APP_USER || safeEqual(username, APP_USER);
+      const passOk = !APP_PASSWORD || safeEqual(password, APP_PASSWORD);
+
+      if (userOk && passOk) {
+        loginAttempts.delete(clientIp);
+        const authedUser = APP_USER || username || 'Admin';
+        const token = encodeURIComponent(signAuthToken(authedUser));
+        const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+          'Set-Cookie': `cr_auth=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800${secureAttr}`,
+        });
+        res.end(JSON.stringify({ ok: true, username: authedUser }));
+        return;
+      }
+      recordFailedLogin(clientIp);
+      return sendJson(res, 401, { ok: false, msg: 'Sai tài khoản hoặc mật khẩu' });
+    }
+
+    if (p === '/api/local-auth/logout' && req.method === 'POST') {
+      const secureAttr = isHttpsRequest(req) ? '; Secure' : '';
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Set-Cookie': `cr_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureAttr}`,
+      });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (p === '/api/rot-proxy/list' && req.method === 'GET') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const q = '?sort=[{"orderBy":"createdAt","order":"desc"}]&filters={"proxy":{"ipaddress":{"categorytype":{"id":2}}}}';
+      const up = await pandaFetch(`/api/v1/users/proxies${q}`);
+      if (!up.ok || !up.json) {
+        return sendJson(res, up.status || 502, { ok: false, msg: up.json?.message || 'Không lấy được danh sách proxy xoay' });
+      }
+      const items = Array.isArray(up.json.data) ? up.json.data.map(normalizeRotProxy) : [];
+      return sendJson(res, 200, { ok: true, items, total: up.json.total ?? items.length });
+    }
+
+    const rotateMatch = p.match(/^\/api\/rot-proxy\/([^/]+)\/rotate$/);
+    if (rotateMatch && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const proxyId = decodeURIComponent(rotateMatch[1]);
+      const up = await pandaFetch(`/api/v1/proxies/${encodeURIComponent(proxyId)}/rotate`);
+      const data = up.json || {};
+      const now = Date.now();
+      const rem = Number(data.timeRemaining ?? data.time_remaining ?? data.ttl ?? 0);
+      const prevMeta = pandaRotateMeta.get(proxyId) || {};
+
+      if (data.status === 'success') {
+        const nextAt = rem > 0 ? now + rem * 1000 : prevMeta.nextRotateAt || null;
+        pandaRotateMeta.set(proxyId, {
+          lastRotatedAt: now,
+          nextRotateAt: nextAt,
+          lastIp: data.ip || prevMeta.lastIp || null,
+          lastProxyString: data.proxy || prevMeta.lastProxyString || null,
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          status: 'success',
+          ip: data.ip || '',
+          proxy: data.proxy || '',
+          lastRotatedAt: now,
+          nextRotateAt: nextAt,
+          timeRemaining: rem > 0 ? rem : 0,
+        });
+      }
+
+      if (data.status === 'too_soon' || rem > 0) {
+        const nextAt = rem > 0 ? now + rem * 1000 : prevMeta.nextRotateAt || null;
+        pandaRotateMeta.set(proxyId, { ...prevMeta, nextRotateAt: nextAt });
+        return sendJson(res, 200, {
+          ok: false,
+          status: 'too_soon',
+          timeRemaining: rem,
+          nextRotateAt: nextAt,
+          msg: data.message || `Chưa tới lượt xoay tiếp theo (còn ${rem}s)`,
+        });
+      }
+
+      return sendJson(res, up.ok ? 200 : (up.status || 502), {
+        ok: false,
+        status: data.status || 'error',
+        msg: data.message || data.errors?.msg || `Xoay proxy thất bại (${up.status})`,
+      });
+    }
+
+    // Namespaced per-node HTTP & SignalR proxy
+    const apiNodeMatch = p.match(/^\/(?:api\/nodes|rt)\/([^/]+)\//);
+    if (apiNodeMatch) {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const node = nodes.get(apiNodeMatch[1]);
+      if (!node) return sendJson(res, 404, { ok: false, msg: 'Unknown node' });
+
+      if (p === `/rt/${node.key}/hub` && req.method === 'GET' && (req.headers.accept || '').includes('text/event-stream')) {
+        await node.ensureLoggedIn(false);
+        return handleSseProxy(node, req, res, reqUrl);
+      }
+      return await handleNodeProxy(node, req, res, reqUrl);
+    }
+
+    serveStatic(req, res, p);
+  } catch (err) {
+    console.error('[http error]', p, err.message);
+    if (!res.headersSent) {
+      sendJson(res, 502, { ok: false, msg: maskBrandText(err.message || 'Lỗi kết nối trung chuyển') });
+    }
+  }
+});
+
+// Zero-compression WebSocket relay for raw H.264 video, scrcpy control, and SignalR per node
+const wss = new WebSocketServer({
+  noServer: true,
+  perMessageDeflate: false,
+  maxPayload: 16 * 1024 * 1024,
+});
+
+server.on('upgrade', async (req, socket, head) => {
+  socket.setNoDelay(true);
+  socket.setKeepAlive(true, 10000);
+
+  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const p = reqUrl.pathname;
+  const m = p.match(/^\/(?:ws|rt)\/([^/]+)\//);
+  const node = m ? nodes.get(m[1]) : null;
+  const allowed = Boolean(
+    node &&
+      (p.startsWith(`/ws/${node.key}/v/`) ||
+        p.startsWith(`/ws/${node.key}/c/`) ||
+        p.startsWith(`/rt/${node.key}/hub`))
+  );
+
+  if (!allowed || !verifyAuthCookie(req)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  try {
+    await node.ensureLoggedIn(false);
+  } catch {
+    socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  wss.handleUpgrade(req, socket, head, (clientWs) => {
+    bridgeWebSocket(node, clientWs, mapNodeUpstreamPath(node.key, reqUrl.pathname) + reqUrl.search);
+  });
+});
+
+function bridgeWebSocket(node, clientWs, pathWithQuery) {
+  const upstreamUrl = `${node.wsBase}${pathWithQuery}`;
+  const pendingToUpstream = [];
+  let closed = false;
+  let upAlive = true;
+  let clientAlive = true;
+
+  const upWs = new WebSocket(upstreamUrl, {
+    headers: {
+      Cookie: node.getCookieHeader(),
+      Origin: node.baseUrl,
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    },
+    perMessageDeflate: false,
+    handshakeTimeout: 8000,
+    maxPayload: 16 * 1024 * 1024,
+  });
+
+  const cleanup = (code = 1000, reason = '') => {
+    if (closed) return;
+    closed = true;
+    clearInterval(pingTimer);
+    try { if (clientWs.readyState <= 1) clientWs.close(code, reason); } catch {}
+    try { if (upWs.readyState <= 1) upWs.close(); } catch {}
+  };
+
+  upWs.on('open', () => {
+    if (upWs._socket?.setNoDelay) upWs._socket.setNoDelay(true);
+    if (upWs._socket?.setKeepAlive) upWs._socket.setKeepAlive(true, 10000);
+    while (pendingToUpstream.length > 0 && upWs.readyState === WebSocket.OPEN) {
+      const item = pendingToUpstream.shift();
+      upWs.send(item.data, { binary: item.isBinary });
+    }
+  });
+
+  upWs.on('message', (data, isBinary) => {
+    if (clientWs.readyState === WebSocket.OPEN) {
+      clientWs.send(data, { binary: isBinary });
+    }
+  });
+
+  upWs.on('pong', () => { upAlive = true; });
+  clientWs.on('pong', () => { clientAlive = true; });
+
+  clientWs.on('message', (data, isBinary) => {
+    if (upWs.readyState === WebSocket.OPEN) {
+      upWs.send(data, { binary: isBinary });
+    } else if (upWs.readyState === WebSocket.CONNECTING && pendingToUpstream.length < 64) {
+      pendingToUpstream.push({ data, isBinary });
+    }
+  });
+
+  upWs.on('unexpected-response', async (_req, upRes) => {
+    if (upRes.statusCode === 401) {
+      await node.ensureLoggedIn(true).catch(() => {});
+      cleanup(4401, 'Session refreshed');
+    } else {
+      cleanup(1011, 'Upstream rejected');
+    }
+  });
+
+  upWs.on('close', (code) => {
+    const safeCode = code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
+    cleanup(safeCode);
+  });
+  upWs.on('error', () => cleanup(1011));
+  clientWs.on('close', () => cleanup(1000));
+  clientWs.on('error', () => cleanup(1011));
+
+  const pingTimer = setInterval(() => {
+    if (!upAlive || !clientAlive) {
+      cleanup(1001, 'Ping timeout');
+      return;
+    }
+    upAlive = false;
+    clientAlive = false;
+    try { if (upWs.readyState === WebSocket.OPEN) upWs.ping(); } catch {}
+    try { if (clientWs.readyState === WebSocket.OPEN) clientWs.ping(); } catch {}
+  }, 15000);
+}
+
+server.listen(PORT, HOST, async () => {
+  console.log(`[server] TrienChanger gateway listening on http://${HOST}:${PORT}`);
+  if (APP_PASSWORD && !process.env.SESSION_SECRET) {
+    console.warn('[auth] SESSION_SECRET is not set; login sessions will reset on restart.');
+  }
+  await Promise.allSettled(
+    Array.from(nodes.values()).map((n) =>
+      n.ensureLoggedIn(true).catch((err) => {
+        console.warn(`[auth:${n.key}] Initial login failed:`, err.message);
+      })
+    )
+  );
+});
+
+function shutdown(signal) {
+  console.log(`[server] Received ${signal}, shutting down...`);
+  try { wss.close(); } catch {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

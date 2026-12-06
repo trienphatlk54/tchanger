@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: trienchanger
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_USER
+        value: Admin
+      - key: APP_PASSWORD
+        sync: false
+      - key: UPSTREAM_BASE
+        sync: false
+      - key: UPSTREAM_USER
+        sync: false
+      - key: UPSTREAM_PASS
+        sync: false
+      - key: DEFAULT_DEVICE_ID
+        sync: false
+      - key: UPSTREAM2_BASE
+        sync: false
+      - key: UPSTREAM2_USER
+        sync: false
+      - key: UPSTREAM2_PASS
+        sync: false
+      - key: DEFAULT_DEVICE2_ID
+        sync: false
+      - key: PANDA_API_BASE
+        value: https://api.homeproxy.vn
+      - key: PANDA_API_TOKEN
+        sync: false
+      - key: PANDA_MERCHANT_ID
+        sync: false
