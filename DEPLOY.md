@@ -17,6 +17,7 @@
    - `UPSTREAM_BASE`, `UPSTREAM_USER`, `UPSTREAM_PASS`, `DEFAULT_DEVICE_ID`
    - `UPSTREAM2_BASE`, `UPSTREAM2_USER`, `UPSTREAM2_PASS`, `DEFAULT_DEVICE2_ID`
    - `PANDA_API_BASE`, `PANDA_API_TOKEN`, `PANDA_MERCHANT_ID`
+   - `VUBEL_API_BASE`, `VUBEL_API_KEY`
 5. Bấm **Apply / Deploy** → Render cấp sẵn link `https://trienchanger-xxx.onrender.com` để đăng nhập trên mọi thiết bị.
    - *Lưu ý:* Gói `free` của Render sẽ tự ngủ nếu 15 phút không có người mở; nếu muốn phản hồi tức thì 24/7, chuyển `plan` lên `starter`.
 

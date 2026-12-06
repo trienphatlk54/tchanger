@@ -52,6 +52,8 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const PANDA_API_BASE = (process.env.PANDA_API_BASE || 'https://api.homeproxy.vn').replace(/\/+$/, '');
 const PANDA_API_TOKEN = process.env.PANDA_API_TOKEN || '';
 const PANDA_MERCHANT_ID = process.env.PANDA_MERCHANT_ID || '';
+const VUBEL_API_BASE = (process.env.VUBEL_API_BASE || 'https://dodanhvu.net/v1').replace(/\/+$/, '');
+const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
 
 const pandaRotateMeta = new Map();
 
@@ -76,7 +78,9 @@ function maskBrandText(str) {
     .replace(/accshopee/gi, 'hệ thống')
     .replace(/api\.homeproxy\.vn/gi, 'rot-node')
     .replace(/homeproxy/gi, 'rot-node')
-    .replace(/pandaproxys?/gi, 'rot-node');
+    .replace(/pandaproxys?/gi, 'rot-node')
+    .replace(/https?:\/\/(?:www\.)?dodanhvu\.net[^\s]*/gi, 'reg-api')
+    .replace(/dodanhvu\.net/gi, 'reg-api');
 }
 
 const STRIP_KEYS = new Set([
@@ -527,6 +531,35 @@ async function pandaFetch(apiPath) {
   return { status: r.status, ok: r.ok, json, text };
 }
 
+async function vubelFetch(apiPath, method = 'GET', bodyObj = null) {
+  if (!VUBEL_API_KEY) throw new Error('Chưa cấu hình VUBEL_API_KEY');
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-api-key': VUBEL_API_KEY,
+  };
+  const opts = {
+    method,
+    headers,
+    signal: AbortSignal.timeout(45000),
+  };
+  if (bodyObj !== null && method !== 'GET' && method !== 'HEAD') {
+    opts.body = JSON.stringify(bodyObj);
+  }
+  const r = await fetch(`${VUBEL_API_BASE}${apiPath}`, opts);
+  const text = await r.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: r.status, ok: r.ok, json, text };
+}
+
+const VUBEL_SMS_KEY_MAP = {
+  boss: 'bossotp',
+  bower: 'smsbower',
+  otis: 'otistx',
+  router9: '9router',
+  sms3682: '3682sms',
+};
+
 function normalizeRotProxy(item) {
   const px = item.proxy || {};
   const ipObj = px.ipaddress || {};
@@ -699,6 +732,119 @@ const server = http.createServer(async (req, res) => {
         ok: false,
         status: data.status || 'error',
         msg: data.message || data.errors?.msg || `Xoay proxy thất bại (${up.status})`,
+      });
+    }
+
+    if (p === '/api/reg-acc/account' && req.method === 'GET') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const up = await vubelFetch('/account', 'GET');
+      const d = up.json?.data || {};
+      if (!up.ok || !up.json?.ok) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          msg: maskBrandText(up.json?.message || up.json?.error || `Không lấy được thông tin tài khoản tạo acc (${up.status})`),
+        });
+      }
+      const smsObj = d.sms || {};
+      const smsConfigured = [];
+      for (const [k, v] of Object.entries(smsObj)) {
+        if (typeof v === 'string' && v.trim() && !k.endsWith('Mode') && !k.endsWith('Country') && !k.endsWith('Service')) {
+          smsConfigured.push(VUBEL_SMS_KEY_MAP[k] || k);
+        }
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        credits: Number(d.credits ?? 0),
+        regToday: Number(d.stats?.regToday ?? 0),
+        regMonth: Number(d.stats?.regMonth ?? 0),
+        smsConfigured,
+        backSo: d.settings?.backSo ?? true,
+        hasProxy: Boolean(d.proxy && (d.proxy[d.proxy.activeType] || d.proxy.proxy || d.proxy.socks5)),
+        proxyType: d.proxy?.activeType || '',
+        sheetConnected: Boolean(d.sheet?.connected),
+        sheetTab: d.sheet?.sheetTab || '',
+      });
+    }
+
+    if (p === '/api/reg-acc/start' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+
+      const provider = String(body.provider || '').trim();
+      if (!provider) {
+        return sendJson(res, 400, { ok: false, msg: 'Vui lòng chọn cổng SMS (provider)' });
+      }
+      const payload = {
+        provider,
+        platform: body.platform === 'mobile' ? 'mobile' : 'web',
+        allowBackSo: body.allowBackSo !== false,
+        asyncPoll: true,
+        tabId: String(body.tabId || 'tc_worker_1').slice(0, 64),
+      };
+      if (body.password && String(body.password).trim()) {
+        payload.password = String(body.password).trim();
+      }
+      if (body.proxy && String(body.proxy).trim()) {
+        payload.proxy = String(body.proxy).trim();
+      }
+      for (const optKey of [
+        'bowerCountry', 'router9Country', 'router9Mode', 'nganmiuMode',
+        'cmsnpaMode', 'chaycodeMode', 'sms3682Service', 'otisMode',
+      ]) {
+        if (body[optKey] && String(body[optKey]).trim()) {
+          payload[optKey] = String(body[optKey]).trim();
+        }
+      }
+
+      const up = await vubelFetch('/shopee/reg', 'POST', payload);
+      const j = up.json || {};
+      if (!up.ok || j.ok === false) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          error: j.error || '',
+          msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        pending: Boolean(j.pending),
+        jobId: j.jobId || null,
+        status: j.status || null,
+        data: j.data || null,
+        sheet: j.sheet || null,
+        msg: maskBrandText(j.message || ''),
+      });
+    }
+
+    if (p === '/api/reg-acc/status' && req.method === 'GET') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const jobId = String(reqUrl.searchParams.get('jobId') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{3,80}$/.test(jobId)) {
+        return sendJson(res, 400, { ok: false, msg: 'jobId không hợp lệ' });
+      }
+      const up = await vubelFetch(`/shopee/reg/status?jobId=${encodeURIComponent(jobId)}`, 'GET');
+      const j = up.json || {};
+      if (!up.ok && !j.pending) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          pending: false,
+          error: j.error || '',
+          msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra tiến trình (${up.status})`),
+        });
+      }
+      return sendJson(res, 200, {
+        ok: Boolean(j.ok),
+        pending: Boolean(j.pending),
+        jobId: j.jobId || jobId,
+        status: j.status || '',
+        step: j.step || '',
+        message: maskBrandText(j.message || ''),
+        error: j.error || '',
+        msg: maskBrandText(j.message || j.msg || j.error || ''),
+        data: j.data || null,
+        sheet: j.sheet || null,
       });
     }
 

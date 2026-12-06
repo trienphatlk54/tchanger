@@ -38,3 +38,7 @@ services:
         sync: false
       - key: PANDA_MERCHANT_ID
         sync: false
+      - key: VUBEL_API_BASE
+        value: https://dodanhvu.net/v1
+      - key: VUBEL_API_KEY
+        sync: false

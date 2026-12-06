@@ -29,7 +29,14 @@ const appState = {
   rotItems: [],
   rotId: null,
   rotating: false,
+  regAcc: null,
+  regActive: null,
 };
+
+const REG_PROVIDERS = [
+  'nganmiu', 'bossotp', 'smsbower', 'otistx', 'ironsim', 'funotp',
+  'chaycode', 'dvdd', 'otp365', 'gsmotp5s', 'cmsnpa', '9router', '3682sms',
+];
 
 // ---------- Theme (dark-mode-toggle) ----------
 function applyColorScheme(val) {
@@ -238,6 +245,7 @@ class PhoneSlot {
     this.ALL_BK_PROMISE = null;
     this._bkReqSeq = 0;
     this.BKPAGE = 1;
+    this.regState = null;
     this.BKSIZE = 5;
     this.BKQ = '';
     this.bkqT = 0;
@@ -351,6 +359,31 @@ class PhoneSlot {
                     <span class="pill" id="${k}-qHubPill">Hub: —</span>
                   </div>
                   <div class="logbox q-logbox scroller" id="${k}-qLog" tabindex="0" aria-label="Nhật ký tóm tắt ${esc(this.label)}"></div>
+                </div>
+                <div class="q-box reg-box" id="${k}-qRegBox">
+                  <div class="reg-head">
+                    <b class="small">Tạo Account mới</b>
+                    <span class="pill" id="${k}-regPill">Credits: —</span>
+                    <span class="sp"></span>
+                    <button type="button" class="btn sm ghost" id="${k}-regRefreshBtn" title="Cập nhật Credits & cổng SMS">↻</button>
+                  </div>
+                  <div class="reg-grid">
+                    <select id="${k}-regProvider" aria-label="Cổng SMS"></select>
+                    <select id="${k}-regPlatform" aria-label="Nền tảng tạo account">
+                      <option value="web">Web (1 cr)</option>
+                      <option value="mobile">Mobile (1.5 cr)</option>
+                    </select>
+                    <input id="${k}-regPass" placeholder="Mật khẩu (trống = tự đặt)" aria-label="Mật khẩu account mới">
+                  </div>
+                  <div class="reg-row2">
+                    <input id="${k}-regProxy" placeholder="Proxy (trống = mặc định)" style="flex:1;min-width:115px" aria-label="Proxy tạo account">
+                    <button type="button" class="btn sm soft" id="${k}-regUseRotBtn" title="Lấy proxy xoay của máy này">Proxy máy</button>
+                    <label class="small mute nowrap" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+                      <input type="checkbox" id="${k}-regBackSo" checked> Back số
+                    </label>
+                    <button type="button" class="btn sm" id="${k}-regStartBtn">Tạo Account</button>
+                  </div>
+                  <div class="reg-result" id="${k}-regResult" hidden></div>
                 </div>
               </div>
             </div>
@@ -540,6 +573,10 @@ class PhoneSlot {
     this.el('qWifiBtn').addEventListener('click', () => this.cmd('wifi', {}));
     this.el('qTxtBtn').addEventListener('click', () => this.doSendText(this.el('qTxtBox')));
     this.el('qTxtBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendText(this.el('qTxtBox')); });
+    this.el('regRefreshBtn').addEventListener('click', () => loadRegAccount(true));
+    this.el('regUseRotBtn').addEventListener('click', () => usePhoneProxyForReg(this));
+    this.el('regStartBtn').addEventListener('click', () => startRegAcc(this));
+    this.el('regPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') startRegAcc(this); });
 
     this.el('accAuto').addEventListener('change', (e) => { this.el('bkName').disabled = e.target.checked; });
     this.el('bkName').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doBackup(); });
@@ -1934,7 +1971,278 @@ async function boot() {
   if (nodeList[0]) setFocusedSlot(nodeList[0].key);
 
   loadRotProxies();
+  loadRegAccount();
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
+}
+
+// ---------- Tạo Account mới (/api/reg-acc/*) ----------
+function syncRegControls() {
+  const active = appState.regActive;
+  const info = appState.regAcc;
+  const configured = new Set(info?.smsConfigured || []);
+
+  for (const s of appState.slots.values()) {
+    const sel = s.el('regProvider');
+    if (sel) {
+      const prev = sel.value;
+      const ordered = [
+        ...REG_PROVIDERS.filter((p) => configured.has(p)),
+        ...REG_PROVIDERS.filter((p) => !configured.has(p)),
+      ];
+      sel.innerHTML = ordered
+        .map((p) => `<option value="${esc(p)}">${esc(p)}${configured.has(p) ? ' ✓' : ''}</option>`)
+        .join('');
+      if (prev && ordered.includes(prev)) sel.value = prev;
+      else if (ordered[0]) sel.value = ordered[0];
+    }
+
+    const pill = s.el('regPill');
+    if (pill) {
+      if (active && active.slotKey === s.key) {
+        pill.textContent = `⏳ ${active.step || active.status || 'Đang chạy…'}`;
+        pill.className = 'pill warn';
+      } else if (info && info.ok) {
+        pill.textContent = `Credits: ${info.credits} · Hôm nay: ${info.regToday}`;
+        pill.className = 'pill ' + (info.credits > 0 ? 'ok' : 'bad');
+      } else {
+        pill.textContent = 'Credits: —';
+        pill.className = 'pill';
+      }
+    }
+
+    const startBtn = s.el('regStartBtn');
+    if (startBtn) {
+      startBtn.disabled = Boolean(active);
+      if (active) {
+        startBtn.textContent = active.slotKey === s.key ? '⏳ Đang tạo…' : `⏳ ${active.slotLabel} đang tạo…`;
+      } else {
+        startBtn.textContent = 'Tạo Account';
+      }
+    }
+  }
+}
+
+async function loadRegAccount(showToast = false) {
+  try {
+    const j = await api('/api/reg-acc/account');
+    appState.regAcc = j;
+    syncRegControls();
+    if (showToast) toast(`Credits tạo acc: ${j.credits} (hôm nay: ${j.regToday})`);
+  } catch (e) {
+    if (e.message !== 'auth') {
+      for (const s of appState.slots.values()) {
+        const pill = s.el('regPill');
+        if (pill) { pill.textContent = 'Lỗi key'; pill.className = 'pill bad'; }
+      }
+      if (showToast) toast(`Tạo Account: ${e.message}`, true);
+    }
+  }
+}
+
+function usePhoneProxyForReg(slot) {
+  const user = slot.extractProxyUser();
+  const px = user
+    ? appState.rotItems.find((item) => item.username && item.username.toLowerCase() === user.toLowerCase())
+    : null;
+  let proxyUrl = '';
+  if (px?.fixedProxy) {
+    const parts = String(px.fixedProxy).split(':');
+    if (parts.length >= 2) {
+      const proto = String(px.protocol || 'http').toLowerCase() === 'socks5' ? 'socks5' : 'http';
+      const auth = parts[2] ? `${parts[2]}:${parts[3] || ''}@` : '';
+      proxyUrl = `${proto}://${auth}${parts[0]}:${parts[1]}`;
+    }
+  } else if (slot.PX?.has && slot.PX.host && slot.PX.port) {
+    const proto = slot.PX.protocol === 'socks5' ? 'socks5' : 'http';
+    const auth = slot.PX.user ? `${slot.PX.user}:${slot.PX.pass || ''}@` : '';
+    proxyUrl = `${proto}://${auth}${slot.PX.host}:${slot.PX.port}`;
+  }
+  if (!proxyUrl) {
+    toast(`[${slot.label}] Máy chưa có proxy riêng; để trống sẽ dùng proxy mặc định trên Vubel`, true);
+    return;
+  }
+  const inp = slot.el('regProxy');
+  if (inp) inp.value = proxyUrl;
+  toast(`[${slot.label}] Đã điền proxy máy vào ô Tạo Account`);
+}
+
+function copyRegVal(label, val) {
+  if (!val) return;
+  navigator.clipboard?.writeText(val).then(
+    () => toast(`Đã sao chép ${label}`),
+    () => toast('Trình duyệt chặn ghi clipboard', true)
+  );
+}
+
+function sendRegValToPhone(slot, label, val) {
+  if (!val) return;
+  if (!slot.P) { toast(`[${slot.label}] Màn hình chưa kết nối`, true); return; }
+  slot.P.pasteText(val);
+  toast(`[${slot.label}] Đã gửi ${label} vào máy`);
+}
+
+function renderRegResult(slot) {
+  const box = slot.el('regResult');
+  const st = slot.regState;
+  if (!box) return;
+  if (!st) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+
+  if (st.pending) {
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <span class="pill warn">⏳ ${esc(st.step || st.status || 'Đang thuê SIM & chờ OTP…')}</span>
+        ${st.jobId ? `<span class="mono small mute">${esc(st.jobId)}</span>` : ''}
+      </div>
+    `;
+    return;
+  }
+
+  if (st.errorMsg) {
+    box.innerHTML = `<div class="small" style="color:var(--bad)">✖ ${esc(st.errorMsg)}</div>`;
+    return;
+  }
+
+  const d = st.data || {};
+  const trunc = (v, n = 26) => (v && String(v).length > n ? String(v).slice(0, n) + '…' : (v || '—'));
+  const fields = [
+    ['phone', 'SĐT', d.phone, true],
+    ['password', 'Mật khẩu', d.password, true],
+    ['username', 'Username', d.username, false],
+    ['accountLine', 'Dòng acc', d.accountLine, false],
+  ];
+
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+      <span class="pill ok">✔ Đã tạo xong</span>
+      <span class="small mute">${esc(d.platform || '')}${d.provider ? ` · ${esc(d.provider)}` : ''}</span>
+      ${st.sheet?.saved ? `<span class="pill ok">Sheet: ${esc(st.sheet.sheetTab || 'OK')}</span>` : ''}
+    </div>
+    <div class="reg-kv">
+      ${fields.map(([key, label, val, canSend]) => `
+        <span>${label}</span>
+        <div class="reg-val-row">
+          <span class="mono">${esc(val || '—')}</span>
+          ${val ? `<button type="button" class="btn xs soft" data-rcopy="${key}">Copy</button>` : ''}
+          ${val && canSend ? `<button type="button" class="btn xs ghost" data-rsend="${key}">Gửi máy</button>` : ''}
+        </div>
+      `).join('')}
+      <span>Cookie</span>
+      <div class="reg-val-row">
+        <span class="mono mute">${esc(trunc(d.spc_st || d.cookie_vubel, 22))}</span>
+        ${d.spc_st ? `<button type="button" class="btn xs soft" data-rcopy="spc_st">Copy SPC_ST</button>` : ''}
+        ${d.cookie_vubel ? `<button type="button" class="btn xs soft" data-rcopy="cookie_vubel">Copy Vubel</button>` : ''}
+        ${d.spc_f ? `<button type="button" class="btn xs ghost" data-rcopy="spc_f">SPC_F</button>` : ''}
+      </div>
+    </div>
+  `;
+
+  const labels = {
+    phone: 'SĐT', password: 'Mật khẩu', username: 'Username',
+    accountLine: 'Dòng acc', spc_st: 'SPC_ST', cookie_vubel: 'cookie_vubel', spc_f: 'SPC_F',
+  };
+  for (const btn of box.querySelectorAll('[data-rcopy]')) {
+    const key = btn.dataset.rcopy;
+    btn.addEventListener('click', () => copyRegVal(labels[key] || key, d[key]));
+  }
+  for (const btn of box.querySelectorAll('[data-rsend]')) {
+    const key = btn.dataset.rsend;
+    btn.addEventListener('click', () => sendRegValToPhone(slot, labels[key] || key, d[key]));
+  }
+}
+
+async function startRegAcc(slot) {
+  if (appState.regActive) {
+    toast('Đang có phiên tạo account khác đang chạy — vui lòng chờ xong', true);
+    return;
+  }
+  const provider = slot.el('regProvider')?.value || 'nganmiu';
+  const platform = slot.el('regPlatform')?.value || 'web';
+  const password = slot.el('regPass')?.value.trim() || '';
+  const proxy = slot.el('regProxy')?.value.trim() || '';
+  const allowBackSo = Boolean(slot.el('regBackSo')?.checked);
+
+  appState.regActive = { slotKey: slot.key, slotLabel: slot.label, jobId: null, status: 'starting', step: 'Khởi tạo…' };
+  slot.regState = { pending: true, jobId: null, status: 'starting', step: 'Đang gửi yêu cầu tạo account…' };
+  syncRegControls();
+  renderRegResult(slot);
+  slot.logln(`Tạo Account mới (${provider} · ${platform})…`);
+
+  try {
+    const res = await post('/api/reg-acc/start', {
+      provider, platform, password, proxy, allowBackSo, tabId: `tc_${slot.key}`,
+    });
+
+    if (res.pending && res.jobId) {
+      appState.regActive.jobId = res.jobId;
+      slot.regState.jobId = res.jobId;
+      renderRegResult(slot);
+      await pollRegStatus(slot, res.jobId);
+      return;
+    }
+
+    slot.regState = { pending: false, data: res.data, sheet: res.sheet };
+    renderRegResult(slot);
+    slot.logln(`✔ Đã tạo acc: ${res.data?.phone || res.data?.username || 'OK'}`, 'ok');
+    toast(`[${slot.label}] Tạo Account thành công!`);
+  } catch (e) {
+    slot.regState = { pending: false, errorMsg: e.message };
+    renderRegResult(slot);
+    slot.logln(`✖ Tạo Account lỗi: ${e.message}`, 'bad');
+    toast(`[${slot.label}] ${e.message}`, true);
+  } finally {
+    appState.regActive = null;
+    syncRegControls();
+    loadRegAccount();
+  }
+}
+
+async function pollRegStatus(slot, jobId) {
+  for (let i = 0; i < 90; i++) {
+    await new Promise((r) => setTimeout(r, 2200));
+    let j;
+    try {
+      j = await api(`/api/reg-acc/status?jobId=${encodeURIComponent(jobId)}`);
+    } catch (e) {
+      slot.regState = { pending: false, errorMsg: e.message };
+      renderRegResult(slot);
+      slot.logln(`✖ Tạo Account lỗi: ${e.message}`, 'bad');
+      toast(`[${slot.label}] ${e.message}`, true);
+      return;
+    }
+
+    if (j.pending) {
+      const stepTxt = j.step || j.message || j.status || 'Đang xử lý…';
+      if (appState.regActive) appState.regActive.step = stepTxt;
+      slot.regState = { pending: true, jobId, status: j.status, step: stepTxt };
+      syncRegControls();
+      renderRegResult(slot);
+      continue;
+    }
+
+    if (j.ok && j.data) {
+      slot.regState = { pending: false, data: j.data, sheet: j.sheet };
+      renderRegResult(slot);
+      slot.logln(`✔ Đã tạo acc: ${j.data.phone || j.data.username || 'OK'}`, 'ok');
+      toast(`[${slot.label}] Tạo Account thành công!`);
+      return;
+    }
+
+    const errMsg = j.msg || j.error || 'Tạo account thất bại';
+    slot.regState = { pending: false, errorMsg: errMsg };
+    renderRegResult(slot);
+    slot.logln(`✖ Tạo Account lỗi: ${errMsg}`, 'bad');
+    toast(`[${slot.label}] ${errMsg}`, true);
+    return;
+  }
+
+  slot.regState = { pending: false, errorMsg: 'Quá thời gian chờ phản hồi từ cổng OTP' };
+  renderRegResult(slot);
+  toast(`[${slot.label}] Quá thời gian chờ tạo account`, true);
 }
 
 boot();

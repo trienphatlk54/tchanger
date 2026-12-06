@@ -555,6 +555,81 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   line-height: 1.4;
 }
 
+/* Tạo Account mới (below Nhật ký gần đây) */
+.reg-box {
+  gap: 7px;
+}
+
+.reg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.reg-grid {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) minmax(92px, auto) minmax(110px, 1.2fr);
+  gap: 6px;
+}
+
+@media (max-width: 560px) {
+  .reg-grid { grid-template-columns: 1fr 1fr; }
+  .reg-grid input { grid-column: 1 / -1; }
+}
+
+.reg-grid select, .reg-grid input, .reg-row2 input {
+  padding: 5px 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.reg-row2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.reg-result {
+  border-top: 1px dashed var(--line);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reg-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 8px;
+  align-items: center;
+  font-size: 11.5px;
+}
+
+.reg-kv > span:nth-child(odd) {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.reg-val-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.reg-val-row > .mono {
+  word-break: break-all;
+}
+
+.btn.xs {
+  padding: 2px 6px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
 /* Progress bar */
 .prog { height: 6px; border-radius: 999px; background: var(--surface); overflow: hidden; }
 .prog > i { display: block; height: 100%; background: var(--accent); transition: width 0.25s ease; }
