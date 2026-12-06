@@ -205,6 +205,9 @@ class PhoneSlot {
     this.isRichCatalog = false;
     this.AUTO = { running: false };
     this.BK = {};
+    this.ALL_BK_LIST = [];
+    this.ALL_BK_AT = 0;
+    this.ALL_BK_PROMISE = null;
     this.BKPAGE = 1;
     this.BKSIZE = 5;
     this.BKQ = '';
@@ -474,6 +477,10 @@ class PhoneSlot {
       const next = Number(this.el('idInp').value.trim());
       if (!next) return;
       this.deviceId = next;
+      this.BK = {};
+      this.ALL_BK_LIST = [];
+      this.ALL_BK_AT = 0;
+      this.ALL_BK_PROMISE = null;
       this.reloadAll();
     });
     this.el('reloadBtn').addEventListener('click', () => this.reloadAll());
@@ -1081,58 +1088,135 @@ class PhoneSlot {
   }
 
   // ---------- Backups ----------
+  isBackupOnMachine(b) {
+    const s1 = String(b?.serial || '').trim().toLowerCase();
+    const s2 = String(this.D?.currentSerial || '').trim().toLowerCase();
+    return Boolean(s1 && s2 && s1 === s2);
+  }
+
+  async fetchAllBackups({ force = false, maxAgeMs = 15000 } = {}) {
+    if (!force && this.ALL_BK_LIST.length > 0 && Date.now() - this.ALL_BK_AT < maxAgeMs) {
+      return this.ALL_BK_LIST;
+    }
+    if (this.ALL_BK_PROMISE) return this.ALL_BK_PROMISE;
+
+    this.ALL_BK_PROMISE = (async () => {
+      const targetDevice = this.deviceId;
+      const first = await api(`${this.apiBase()}/device/${targetDevice}/backups?page=1&size=100`);
+      const byId = new Map();
+      const firstItems = Array.isArray(first.items) ? first.items : [];
+      for (const b of firstItems) byId.set(b.id, b);
+
+      const total = Number(first.total ?? first.backupCount ?? firstItems.length) || 0;
+      const pageCap = firstItems.length > 0 ? firstItems.length : 100;
+      const estPages = total > firstItems.length ? Math.ceil(total / pageCap) : 1;
+      const reportedPages = Number(first.pages || 0);
+      const totalPages = Math.min(Math.max(1, reportedPages, estPages), 100);
+
+      if (totalPages > 1 && firstItems.length > 0) {
+        const batchSize = 4;
+        for (let p = 2; p <= totalPages; p += batchSize) {
+          const batchNums = [];
+          for (let q = p; q < p + batchSize && q <= totalPages; q++) batchNums.push(q);
+          const results = await Promise.all(
+            batchNums.map((pg) =>
+              api(`${this.apiBase()}/device/${targetDevice}/backups?page=${pg}&size=100`).catch(() => ({ items: [] }))
+            )
+          );
+          let gotAny = false;
+          for (const r of results) {
+            const list = Array.isArray(r.items) ? r.items : [];
+            if (list.length > 0) gotAny = true;
+            for (const b of list) byId.set(b.id, b);
+          }
+          if (!gotAny || byId.size >= total) break;
+        }
+      }
+
+      const all = Array.from(byId.values());
+      if (this.deviceId === targetDevice) {
+        this.ALL_BK_LIST = all;
+        this.ALL_BK_AT = Date.now();
+        for (const b of all) this.BK[b.id] = b;
+      }
+      return all;
+    })();
+
+    try {
+      return await this.ALL_BK_PROMISE;
+    } finally {
+      this.ALL_BK_PROMISE = null;
+    }
+  }
+
+  async resolveActiveAcc(currentItems = []) {
+    if (!this.D?.currentSerial) return null;
+    let matched = currentItems.find((b) => this.isBackupOnMachine(b)) || null;
+    if (matched) return matched;
+
+    matched = this.ALL_BK_LIST.find((b) => this.isBackupOnMachine(b))
+      || Object.values(this.BK).find((b) => this.isBackupOnMachine(b))
+      || null;
+    if (matched) return matched;
+
+    try {
+      const all = await this.fetchAllBackups();
+      matched = all.find((b) => this.isBackupOnMachine(b)) || null;
+    } catch {}
+    return matched;
+  }
+
   async loadBackups(page) {
-    if (page) this.BKPAGE = page;
+    if (page !== undefined) this.BKPAGE = Math.max(1, Number(page) || 1);
     let j;
     try {
       const q = this.BKQ ? `&q=${encodeURIComponent(this.BKQ)}` : '';
       j = await api(`${this.apiBase()}/device/${this.deviceId}/backups?page=${this.BKPAGE}&size=${this.BKSIZE}${q}`);
     } catch { return; }
 
-    if (j.items.length === 0 && this.BKPAGE > 1 && j.total > 0) return this.loadBackups(j.pages);
+    const items = Array.isArray(j.items) ? j.items : [];
+    const curSize = Math.max(1, Number(this.BKSIZE) || 5);
+    const total = Number(j.total ?? items.length) || 0;
+    const pages = Math.max(1, Number(j.pages || 0) || Math.ceil(total / curSize));
+    const curPage = Math.min(pages, Math.max(1, Number(j.page || this.BKPAGE) || 1));
 
-    this.el('quota').textContent = `${gb(j.usedBytes)} / ${gb(j.quotaBytes)} · ${j.backupCount} bản (máy này: ${j.total})`;
+    if (items.length === 0 && this.BKPAGE > 1 && total > 0) {
+      const fallbackPage = Math.max(1, Math.min(pages, this.BKPAGE - 1));
+      if (fallbackPage !== this.BKPAGE) return this.loadBackups(fallbackPage);
+    }
+    this.BKPAGE = curPage;
+
+    this.el('quota').textContent = `${gb(j.usedBytes)} / ${gb(j.quotaBytes)} · ${j.backupCount} bản (máy này: ${total})`;
     this.el('quotabar').style.width = (j.quotaBytes ? Math.min(100, (100 * j.usedBytes) / j.quotaBytes) : 0) + '%';
 
-    this.BK = {};
-    for (const b of j.items) this.BK[b.id] = b;
+    // Merge into this.BK without wiping items cached from other pages (used by #nextAccModal & #qAccBox)
+    for (const b of items) this.BK[b.id] = b;
 
-    const onMachine = (b) => !!(this.D && b.serial && this.D.currentSerial && b.serial === this.D.currentSerial);
     const tbody = this.el('bklist');
-    tbody.innerHTML = j.items.length
-      ? j.items.map((b) => this.renderBackupRowHtml(b, onMachine(b))).join('')
+    tbody.innerHTML = items.length
+      ? items.map((b) => this.renderBackupRowHtml(b, this.isBackupOnMachine(b))).join('')
       : `<tr><td colspan="8" class="mute">Chưa có backup.</td></tr>`;
 
     for (const node of tbody.querySelectorAll('[data-act]')) {
       node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
     }
 
-    let matched = j.items.find(onMachine) || null;
-    if (!matched && this.D?.currentSerial && j.total > j.items.length) {
-      try {
-        const resAll = await api(`${this.apiBase()}/device/${this.deviceId}/backups?page=1&size=20`);
-        matched = (resAll.items || []).find(onMachine) || null;
-        if (matched) this.BK[matched.id] = matched;
-      } catch {}
-    }
-    this.renderActiveAcc(matched);
-
     const pager = this.el('bkpager');
     pager.innerHTML = '';
-    if (j.pages > 1) {
+    if (pages > 1) {
       const prev = document.createElement('button');
       prev.type = 'button'; prev.className = 'btn sm ghost'; prev.textContent = '‹';
-      prev.disabled = j.page <= 1;
-      prev.addEventListener('click', () => this.loadBackups(j.page - 1));
+      prev.disabled = curPage <= 1;
+      prev.addEventListener('click', () => this.loadBackups(curPage - 1));
       const lbl = document.createElement('span');
-      lbl.className = 'small mute'; lbl.textContent = `Trang ${j.page}/${j.pages}`;
+      lbl.className = 'small mute'; lbl.textContent = `Trang ${curPage}/${pages}`;
       const next = document.createElement('button');
       next.type = 'button'; next.className = 'btn sm ghost'; next.textContent = '›';
-      next.disabled = j.page >= j.pages;
-      next.addEventListener('click', () => this.loadBackups(j.page + 1));
+      next.disabled = curPage >= pages;
+      next.addEventListener('click', () => this.loadBackups(curPage + 1));
       pager.append(prev, lbl, next);
     }
-    if (j.total > 5) {
+    if (total > 5) {
       const sel = document.createElement('select');
       sel.innerHTML = [5, 10, 20, 50].map((n) => `<option value="${n}"${n === this.BKSIZE ? ' selected' : ''}>${n}/trang</option>`).join('');
       sel.addEventListener('change', (e) => {
@@ -1142,6 +1226,9 @@ class PhoneSlot {
       });
       pager.appendChild(sel);
     }
+
+    const matched = await this.resolveActiveAcc(items);
+    this.renderActiveAcc(matched);
   }
 
   renderBackupRowHtml(b, isOnMachine) {
@@ -1271,6 +1358,8 @@ class PhoneSlot {
     try {
       await post(`${this.apiBase()}/device/${this.deviceId}/backups/${bid}/delete`);
       toast(`[${this.label}] Đã xoá backup`);
+      delete this.BK[bid];
+      this.ALL_BK_LIST = this.ALL_BK_LIST.filter((x) => x.id !== bid);
       appState.nextAccItems = appState.nextAccItems.filter((x) => x.id !== bid);
       if ($('nextAccModal').open && appState.nextAccTarget === this) renderNextAccRows();
       this.loadBackups();
@@ -1373,6 +1462,7 @@ class PhoneSlot {
       if (devId != +this.deviceId) return;
       const was = this.D?.status;
       await this.loadDevice();
+      this.ALL_BK_AT = 0;
       this.loadBackups();
       this.loadProxy();
       if (this.viewOn && !this.P && (was !== this.D?.status || this.retryT)) {
@@ -1494,7 +1584,7 @@ function renderNextAccRows() {
     return;
   }
 
-  const onMachine = (b) => !!(slot.D && b.serial && slot.D.currentSerial && b.serial === slot.D.currentSerial);
+  const onMachine = (b) => slot.isBackupOnMachine(b);
   tbody.innerHTML = list.map((b) => slot.renderBackupRowHtml(b, onMachine(b))).join('');
   for (const node of tbody.querySelectorAll('[data-act]')) {
     node.addEventListener('click', () => slot.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
@@ -1510,20 +1600,8 @@ async function scanNextAcc(slot) {
   if (btn) btn.disabled = true;
 
   try {
-    const first = await api(`${slot.apiBase()}/device/${slot.deviceId}/backups?page=1&size=50`);
-    const all = [...(first.items || [])];
-    const totalPages = Math.min(Number(first.pages || 1), 12);
-    if (totalPages > 1) {
-      const rest = await Promise.all(
-        Array.from({ length: totalPages - 1 }, (_, i) =>
-          api(`${slot.apiBase()}/device/${slot.deviceId}/backups?page=${i + 2}&size=50`).catch(() => ({ items: [] }))
-        )
-      );
-      for (const r of rest) all.push(...(r.items || []));
-    }
-
-    const zeroList = all.filter((b) => Number(b.restoreCount || 0) === 0);
-    for (const b of zeroList) slot.BK[b.id] = b;
+    const all = await slot.fetchAllBackups({ force: true });
+    const zeroList = all.filter((b) => Number(b.restoreCount ?? 0) === 0);
     appState.nextAccItems = zeroList;
     renderNextAccRows();
   } catch (e) {
