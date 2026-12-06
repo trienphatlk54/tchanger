@@ -118,6 +118,7 @@ class UpstreamNode {
     this.cookies = new Map();
     this.loginPromise = null;
     this.lastLoginAt = 0;
+    this.lastResolvedAt = 0;
     this.agent = new https.Agent({
       keepAlive: true,
       keepAliveMsecs: 15000,
@@ -221,6 +222,7 @@ class UpstreamNode {
         throw new Error(maskBrandText(parsed?.msg || `Upstream login failed (${res.statusCode})`));
       }
       this.lastLoginAt = Date.now();
+      await this.resolveActiveDeviceId().catch(() => {});
       console.log(`[auth:${this.key}] Authenticated (${this.username}) -> device #${this.defaultDeviceId}`);
     })();
 
@@ -229,6 +231,25 @@ class UpstreamNode {
     } finally {
       this.loginPromise = null;
     }
+  }
+
+  async resolveActiveDeviceId() {
+    try {
+      const res = await this.request('GET', '/api/devices', {}, null, true);
+      if (res.statusCode !== 200) return this.defaultDeviceId;
+      const parsed = JSON.parse(res.body.toString('utf8'));
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
+      if (list.length > 0) {
+        this.lastResolvedAt = Date.now();
+        const ids = list.map((d) => Number(d.deviceId ?? d.id)).filter((n) => Number.isFinite(n) && n > 0);
+        if (ids.length > 0 && !ids.includes(this.defaultDeviceId)) {
+          const prev = this.defaultDeviceId;
+          this.defaultDeviceId = ids[0];
+          console.log(`[auth:${this.key}] Device #${prev} unavailable; auto-switched to active device #${this.defaultDeviceId}`);
+        }
+      }
+    } catch {}
+    return this.defaultDeviceId;
   }
 }
 
@@ -562,6 +583,11 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/config') {
       const auth = getAuthSession(req);
       const authed = verifyAuthCookie(req);
+      if (authed) {
+        await Promise.allSettled(
+          Array.from(nodes.values()).map((n) => (n.lastResolvedAt ? null : n.resolveActiveDeviceId()))
+        );
+      }
       return sendJson(res, 200, {
         authRequired: Boolean(APP_PASSWORD),
         authenticated: authed,

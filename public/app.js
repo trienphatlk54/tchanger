@@ -477,6 +477,7 @@ class PhoneSlot {
       const next = Number(this.el('idInp').value.trim());
       if (!next) return;
       this.deviceId = next;
+      this._autoRecoveredDevice = false;
       this.BK = {};
       this.ALL_BK_LIST = [];
       this.ALL_BK_AT = 0;
@@ -612,7 +613,28 @@ class PhoneSlot {
   async loadDevice() {
     try {
       this.D = await api(`${this.apiBase()}/info/${this.deviceId}`);
+      this._autoRecoveredDevice = false;
     } catch (e) {
+      if (/\b(403|404)\b/.test(String(e.message || '')) && !this._autoRecoveredDevice) {
+        this._autoRecoveredDevice = true;
+        try {
+          const raw = await api(`${this.apiBase()}/devices`);
+          const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : []);
+          const ids = list.map((d) => Number(d.deviceId ?? d.id)).filter((n) => Number.isFinite(n) && n > 0);
+          if (ids.length > 0 && !ids.includes(this.deviceId)) {
+            const oldId = this.deviceId;
+            this.deviceId = ids[0];
+            const inp = this.el('idInp');
+            if (inp) inp.value = String(this.deviceId);
+            this.BK = {};
+            this.ALL_BK_LIST = [];
+            this.ALL_BK_AT = 0;
+            this.ALL_BK_PROMISE = null;
+            this.logln(`Thiết bị #${oldId} không còn khả dụng, tự chuyển sang #${this.deviceId}`, 'warn');
+            return this.loadDevice();
+          }
+        } catch {}
+      }
       this.errToast(e);
       return false;
     }
