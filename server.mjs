@@ -54,8 +54,52 @@ const PANDA_API_TOKEN = process.env.PANDA_API_TOKEN || '';
 const PANDA_MERCHANT_ID = process.env.PANDA_MERCHANT_ID || '';
 const VUBEL_API_BASE = (process.env.VUBEL_API_BASE || 'https://dodanhvu.net/v1').replace(/\/+$/, '');
 const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
+const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1JNca-Er91oneByewr-Agnq63I_TkKO9vQ03cwuI-7Ew/edit?usp=sharing').trim();
+const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
 
 const pandaRotateMeta = new Map();
+const REG_SAVED_FILE = path.join(__dirname, '.reg-saved.json');
+let regSavedBySlot = {};
+try {
+  if (fs.existsSync(REG_SAVED_FILE)) {
+    const raw = JSON.parse(fs.readFileSync(REG_SAVED_FILE, 'utf8'));
+    if (raw && typeof raw === 'object') regSavedBySlot = raw;
+  }
+} catch {}
+
+function persistRegSaved() {
+  try {
+    fs.writeFileSync(REG_SAVED_FILE, JSON.stringify(regSavedBySlot, null, 2), 'utf8');
+  } catch {}
+}
+
+function setRegSaved(slotKey, record) {
+  if (!slotKey) return;
+  if (!record) delete regSavedBySlot[slotKey];
+  else regSavedBySlot[slotKey] = record;
+  persistRegSaved();
+}
+
+function mergeRegLoginData(slotKey, loginData) {
+  if (!slotKey || !loginData) return;
+  const prev = regSavedBySlot[slotKey] || { slotKey, data: {}, sheet: null };
+  const prevData = prev.data || {};
+  const nextData = {
+    ...prevData,
+    spc_st: loginData.spc_st || prevData.spc_st || '',
+    cookie_vubel: loginData.cookie_vubel || prevData.cookie_vubel || '',
+    cookie: loginData.cookie || prevData.cookie || '',
+  };
+  if (loginData.account?.username && !nextData.username) nextData.username = loginData.account.username;
+  if (loginData.account?.phone && !nextData.phone) nextData.phone = loginData.account.phone;
+  regSavedBySlot[slotKey] = {
+    ...prev,
+    slotKey,
+    updatedAt: Date.now(),
+    data: nextData,
+  };
+  persistRegSaved();
+}
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
@@ -560,6 +604,39 @@ const VUBEL_SMS_KEY_MAP = {
   sms3682: '3682sms',
 };
 
+function extractSheetId(urlOrId) {
+  const s = String(urlOrId || '').trim();
+  const m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : s;
+}
+
+async function ensureVubelSheetLinked(force = false) {
+  if (!VUBEL_API_KEY || !VUBEL_SHEET_URL) return null;
+  const targetId = extractSheetId(VUBEL_SHEET_URL);
+  try {
+    if (!force) {
+      const info = await vubelFetch('/account', 'GET');
+      const curId = info.json?.data?.sheet?.sheetId || '';
+      const curTab = info.json?.data?.sheet?.sheetTab || '';
+      if (info.ok && curId === targetId && (!VUBEL_SHEET_TAB || curTab === VUBEL_SHEET_TAB)) {
+        return info.json.data.sheet;
+      }
+    }
+    const res = await vubelFetch('/account/sheet', 'POST', {
+      sheetUrl: VUBEL_SHEET_URL,
+      sheetTab: VUBEL_SHEET_TAB || 'Trang tính1',
+    });
+    if (res.ok && res.json?.ok) {
+      console.log(`[vubel] Linked Google Sheet -> ${res.json.sheet?.sheetId} (${res.json.sheet?.sheetTab})`);
+      return res.json.sheet;
+    }
+    console.warn('[vubel] Sheet link warning:', res.json?.message || res.status);
+  } catch (err) {
+    console.warn('[vubel] Sheet link failed:', err.message);
+  }
+  return null;
+}
+
 function normalizeRotProxy(item) {
   const px = item.proxy || {};
   const ipObj = px.ipaddress || {};
@@ -762,8 +839,32 @@ const server = http.createServer(async (req, res) => {
         hasProxy: Boolean(d.proxy && (d.proxy[d.proxy.activeType] || d.proxy.proxy || d.proxy.socks5)),
         proxyType: d.proxy?.activeType || '',
         sheetConnected: Boolean(d.sheet?.connected),
+        sheetId: d.sheet?.sheetId || '',
         sheetTab: d.sheet?.sheetTab || '',
+        savedBySlot: regSavedBySlot,
       });
+    }
+
+    if (p === '/api/reg-acc/sheet' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const payload = body.disconnect
+        ? { disconnect: true }
+        : {
+            sheetUrl: String(body.sheetUrl || VUBEL_SHEET_URL || '').trim(),
+            sheetTab: String(body.sheetTab || VUBEL_SHEET_TAB || 'Trang tính1').trim(),
+          };
+      const up = await vubelFetch('/account/sheet', 'POST', payload);
+      const j = up.json || {};
+      if (!up.ok || j.ok === false) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          msg: maskBrandText(j.message || j.msg || j.error || `Không liên kết được Google Sheet (${up.status})`),
+        });
+      }
+      return sendJson(res, 200, { ok: true, sheet: j.sheet || null });
     }
 
     if (p === '/api/reg-acc/start' && req.method === 'POST') {
@@ -772,10 +873,13 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
 
+      const slotKey = String(body.slotKey || '').trim();
       const provider = String(body.provider || '').trim();
       if (!provider) {
         return sendJson(res, 400, { ok: false, msg: 'Vui lòng chọn cổng SMS (provider)' });
       }
+      if (slotKey) setRegSaved(slotKey, null);
+
       const payload = {
         provider,
         platform: body.platform === 'mobile' ? 'mobile' : 'web',
@@ -807,6 +911,9 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
         });
       }
+      if (!j.pending && j.data && slotKey) {
+        setRegSaved(slotKey, { slotKey, updatedAt: Date.now(), data: j.data, sheet: j.sheet || null });
+      }
       return sendJson(res, 200, {
         ok: true,
         pending: Boolean(j.pending),
@@ -821,6 +928,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/reg-acc/status' && req.method === 'GET') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
       const jobId = String(reqUrl.searchParams.get('jobId') || '').trim();
+      const slotKey = String(reqUrl.searchParams.get('slotKey') || '').trim();
       if (!/^[a-zA-Z0-9_-]{3,80}$/.test(jobId)) {
         return sendJson(res, 400, { ok: false, msg: 'jobId không hợp lệ' });
       }
@@ -834,6 +942,9 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra tiến trình (${up.status})`),
         });
       }
+      if (!j.pending && j.ok && j.data && slotKey) {
+        setRegSaved(slotKey, { slotKey, updatedAt: Date.now(), data: j.data, sheet: j.sheet || null });
+      }
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
         pending: Boolean(j.pending),
@@ -845,6 +956,107 @@ const server = http.createServer(async (req, res) => {
         msg: maskBrandText(j.message || j.msg || j.error || ''),
         data: j.data || null,
         sheet: j.sheet || null,
+      });
+    }
+
+    if (p === '/api/reg-acc/login' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+
+      const slotKey = String(body.slotKey || '').trim();
+      const payload = {};
+      if (body.input && String(body.input).trim()) {
+        payload.input = String(body.input).trim();
+      } else {
+        if (body.phone && String(body.phone).trim()) payload.phone = String(body.phone).trim();
+        else if (body.username && String(body.username).trim()) payload.username = String(body.username).trim();
+        else if (body.email && String(body.email).trim()) payload.email = String(body.email).trim();
+        if (body.password) payload.password = String(body.password);
+        if (body.spc_f && String(body.spc_f).trim()) payload.spc_f = String(body.spc_f).trim();
+      }
+      if (!payload.input && !(payload.phone || payload.username || payload.email)) {
+        return sendJson(res, 400, { ok: false, msg: 'Thiếu SĐT/Username hoặc chuỗi input để lấy SPC_ST' });
+      }
+      if (body.proxy && String(body.proxy).trim()) {
+        payload.proxy = String(body.proxy).trim();
+      }
+
+      const up = await vubelFetch('/shopee/login', 'POST', payload);
+      const j = up.json || {};
+      if (!up.ok || (j.ok === false && !j.need_verify)) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          error: j.error || '',
+          msg: maskBrandText(j.message || j.msg || j.error || `Đăng nhập lấy SPC_ST thất bại (${up.status})`),
+        });
+      }
+      if (j.need_verify || j.status === 'verification_required') {
+        return sendJson(res, 200, {
+          ok: true,
+          need_verify: true,
+          sessionId: j.sessionId || j.data?.sessionId || '',
+          status: j.status || 'verification_required',
+          methods: j.methods || j.data?.methods || ['device', 'email', 'qr'],
+          msg: maskBrandText(j.message || 'Cần xác minh đăng nhập (IVS)'),
+        });
+      }
+      if (j.data && slotKey) mergeRegLoginData(slotKey, j.data);
+      return sendJson(res, 200, {
+        ok: true,
+        need_verify: false,
+        data: j.data || null,
+        msg: maskBrandText(j.message || ''),
+      });
+    }
+
+    if (p === '/api/reg-acc/login-select' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const sessionId = String(body.sessionId || '').trim();
+      const method = body.method || 'device';
+      if (!sessionId) return sendJson(res, 400, { ok: false, msg: 'Thiếu sessionId' });
+      const payload = { sessionId, method };
+      if (body.forceResend) payload.forceResend = true;
+      if (body.proxy && String(body.proxy).trim()) payload.proxy = String(body.proxy).trim();
+
+      const up = await vubelFetch('/shopee/login/select', 'POST', payload);
+      const j = up.json || {};
+      if (!up.ok || j.ok === false) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          msg: maskBrandText(j.message || j.msg || j.error || `Không kích hoạt được xác minh (${up.status})`),
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        data: j.data || null,
+        msg: maskBrandText(j.data?.message || j.message || ''),
+      });
+    }
+
+    if (p === '/api/reg-acc/login-status' && req.method === 'GET') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const sessionId = String(reqUrl.searchParams.get('sessionId') || '').trim();
+      const slotKey = String(reqUrl.searchParams.get('slotKey') || '').trim();
+      if (!sessionId) return sendJson(res, 400, { ok: false, msg: 'Thiếu sessionId' });
+      const up = await vubelFetch(`/shopee/login/status?sessionId=${encodeURIComponent(sessionId)}`, 'GET');
+      const j = up.json || {};
+      if (!up.ok && j.status !== 'pending') {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra xác minh (${up.status})`),
+        });
+      }
+      if (j.status === 'success' && j.data && slotKey) mergeRegLoginData(slotKey, j.data);
+      return sendJson(res, 200, {
+        ok: Boolean(j.ok),
+        status: j.status || '',
+        data: j.data || null,
+        msg: maskBrandText(j.message || j.data?.message || ''),
       });
     }
 
@@ -998,13 +1210,14 @@ server.listen(PORT, HOST, async () => {
   if (APP_PASSWORD && !process.env.SESSION_SECRET) {
     console.warn('[auth] SESSION_SECRET is not set; login sessions will reset on restart.');
   }
-  await Promise.allSettled(
-    Array.from(nodes.values()).map((n) =>
+  await Promise.allSettled([
+    ...Array.from(nodes.values()).map((n) =>
       n.ensureLoggedIn(true).catch((err) => {
         console.warn(`[auth:${n.key}] Initial login failed:`, err.message);
       })
-    )
-  );
+    ),
+    ensureVubelSheetLinked(false),
+  ]);
 });
 
 function shutdown(signal) {

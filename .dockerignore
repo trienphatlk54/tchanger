@@ -5,6 +5,7 @@ node_modules/
 !.env.example
 *.log
 npm-debug.log*
+.reg-saved.json
 AGENTS.md
 DEPLOY.md
 deploy.ps1
