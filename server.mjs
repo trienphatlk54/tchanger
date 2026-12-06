@@ -27,7 +27,7 @@ function loadEnv(filePath) {
 
 loadEnv(path.join(__dirname, '.env'));
 
-const PORT = Number(process.env.PORT || 3180);
+const PORT = Number(process.env.PORT) || 3180;
 const isCloudOrContainer = Boolean(
   process.env.RENDER ||
   process.env.RAILWAY_ENVIRONMENT ||
@@ -37,7 +37,11 @@ const isCloudOrContainer = Boolean(
   process.env.K_SERVICE ||
   fs.existsSync('/.dockerenv')
 );
-const HOST = process.env.HOST || (isCloudOrContainer ? '0.0.0.0' : '127.0.0.1');
+const rawHost = String(process.env.HOST || '').trim();
+const HOST =
+  isCloudOrContainer && (!rawHost || rawHost === '127.0.0.1' || rawHost === 'localhost')
+    ? '0.0.0.0'
+    : (rawHost || '127.0.0.1');
 const TRUST_PROXY =
   process.env.TRUST_PROXY === '1' ||
   process.env.TRUST_PROXY === 'true' ||
@@ -104,7 +108,8 @@ class UpstreamNode {
   constructor({ key, label, baseUrl, username, password, defaultDeviceId }) {
     this.key = key;
     this.label = label;
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+    this.baseUrl = /^https?:\/\//i.test(cleanBase) ? cleanBase : `https://${cleanBase}`;
     this.url = new URL(this.baseUrl);
     this.wsBase = `${this.url.protocol === 'https:' ? 'wss:' : 'ws:'}//${this.url.host}`;
     this.username = username;
