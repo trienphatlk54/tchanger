@@ -42,7 +42,7 @@
      APP_USER="Admin" \
      APP_PASSWORD="your_admin_password" \
      SESSION_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")" \
-     UPSTREAM_BASE="..." UPSTREAM_USER="..." UPSTREAM_PASS="..." DEFAULT_DEVICE_ID="48" \
+     UPSTREAM_BASE="..." UPSTREAM_USER="..." UPSTREAM_PASS="..." DEFAULT_DEVICE_ID="23" \
      UPSTREAM2_BASE="..." UPSTREAM2_USER="..." UPSTREAM2_PASS="..." DEFAULT_DEVICE2_ID="19" \
      PANDA_API_BASE="https://api.homeproxy.vn" PANDA_API_TOKEN="..." PANDA_MERCHANT_ID="..."
    fly deploy

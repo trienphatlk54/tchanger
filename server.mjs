@@ -262,7 +262,7 @@ nodes.set(
     baseUrl: process.env.UPSTREAM_BASE || 'https://picloud.accshopee.com',
     username: process.env.UPSTREAM_USER || '',
     password: process.env.UPSTREAM_PASS || '',
-    defaultDeviceId: process.env.DEFAULT_DEVICE_ID || 48,
+    defaultDeviceId: process.env.DEFAULT_DEVICE_ID || 23,
   })
 );
 if (process.env.UPSTREAM2_BASE) {

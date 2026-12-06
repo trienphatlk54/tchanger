@@ -1925,7 +1925,7 @@ async function boot() {
   const grid = $('dualGrid');
   grid.innerHTML = '';
 
-  const nodeList = cfg.nodes?.length ? cfg.nodes : [{ key: 'n1', label: 'Máy 1', deviceId: 48 }];
+  const nodeList = cfg.nodes?.length ? cfg.nodes : [{ key: 'n1', label: 'Máy 1', deviceId: 23 }];
   for (const n of nodeList) {
     const slot = new PhoneSlot(n);
     appState.slots.set(n.key, slot);
