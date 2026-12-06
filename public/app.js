@@ -777,6 +777,10 @@ class PhoneSlot {
   async openView() {
     clearTimeout(this.retryT);
     if (!this.viewOn) return;
+    if (document.visibilityState === 'hidden') {
+      this.setOff('Đang chờ kích hoạt lại khi mở tab…');
+      return;
+    }
     if (this.busy) { this.setOff(BUSY_MSG); return; }
     this.setOff('Đang mở màn hình…');
 

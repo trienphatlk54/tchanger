@@ -1150,6 +1150,9 @@ function bridgeWebSocket(node, clientWs, pathWithQuery) {
     try { if (upWs.readyState <= 1) upWs.close(); } catch {}
   };
 
+  const startedAt = Date.now();
+  let gotFrame = false;
+
   upWs.on('open', () => {
     if (upWs._socket?.setNoDelay) upWs._socket.setNoDelay(true);
     if (upWs._socket?.setKeepAlive) upWs._socket.setKeepAlive(true, 10000);
@@ -1160,6 +1163,7 @@ function bridgeWebSocket(node, clientWs, pathWithQuery) {
   });
 
   upWs.on('message', (data, isBinary) => {
+    gotFrame = true;
     if (clientWs.readyState === WebSocket.OPEN) {
       clientWs.send(data, { binary: isBinary });
     }
@@ -1177,7 +1181,8 @@ function bridgeWebSocket(node, clientWs, pathWithQuery) {
   });
 
   upWs.on('unexpected-response', async (_req, upRes) => {
-    if (upRes.statusCode === 401) {
+    console.warn(`[ws:${node.key}] upstream rejected (${upRes.statusCode}) ${pathWithQuery}`);
+    if (upRes.statusCode === 401 || upRes.statusCode === 403) {
       await node.ensureLoggedIn(true).catch(() => {});
       cleanup(4401, 'Session refreshed');
     } else {
@@ -1185,12 +1190,25 @@ function bridgeWebSocket(node, clientWs, pathWithQuery) {
     }
   });
 
-  upWs.on('close', (code) => {
+  upWs.on('close', (code, reason) => {
+    const ms = Date.now() - startedAt;
+    if (!gotFrame || ms < 2000) {
+      console.warn(`[ws:${node.key}] upstream closed early (${code}${reason?.length ? ': ' + reason.toString() : ''}, ${ms}ms, gotFrame=${gotFrame}) ${pathWithQuery}`);
+    }
     const safeCode = code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
     cleanup(safeCode);
   });
-  upWs.on('error', () => cleanup(1011));
-  clientWs.on('close', () => cleanup(1000));
+  upWs.on('error', (err) => {
+    console.warn(`[ws:${node.key}] upstream error: ${err.message} (${pathWithQuery})`);
+    cleanup(1011);
+  });
+  clientWs.on('close', (code) => {
+    const ms = Date.now() - startedAt;
+    if (!gotFrame && ms < 2000) {
+      console.warn(`[ws:${node.key}] client closed early (${code}, ${ms}ms) ${pathWithQuery}`);
+    }
+    cleanup(1000);
+  });
   clientWs.on('error', () => cleanup(1011));
 
   const pingTimer = setInterval(() => {
