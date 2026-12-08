@@ -325,6 +325,11 @@ class PhoneSlot {
             <div class="screen-off" id="${k}-off">Đang mở màn hình…</div>
             <div class="phone-gen-float" id="${k}-phoneGenFloat" aria-label="Tạo dữ liệu nhanh trên màn hình">
               <div class="phone-gen-head" title="Kéo để di chuyển">⋮⋮</div>
+              <div class="phone-gen-acc-row">
+                <button type="button" class="phone-gen-btn phone-gen-acc-btn is-empty" id="${k}-floatUserBtn" data-float-reg="username" title="Chưa có Username">User: —</button>
+                <button type="button" class="phone-gen-btn phone-gen-acc-btn is-empty" id="${k}-floatPassBtn" data-float-reg="password" title="Chưa có Mật khẩu">Pass: —</button>
+              </div>
+              <button type="button" class="phone-gen-btn" id="${k}-floatVoucherBtn" data-float-voucher>Gửi voucher</button>
               <button type="button" class="phone-gen-btn" data-qgen="name">Tạo tên</button>
               <button type="button" class="phone-gen-btn" data-qgen="phone">Tạo SĐT</button>
               <button type="button" class="phone-gen-btn" data-qgen="addr">Tạo địa chỉ</button>
@@ -623,6 +628,24 @@ class PhoneSlot {
         sendGeneratedToSlot(this, btn.dataset.qgen);
       });
     }
+    for (const btn of this.root.querySelectorAll('[data-float-reg]')) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (Date.now() - justDraggedGenAt < 250) return;
+        const field = btn.dataset.floatReg;
+        const d = this.regState?.data || {};
+        const itemId = this.regState?.itemId || this.regSelectedId || '';
+        const val = d[field] || '';
+        const lbl = field === 'username' ? 'Username' : 'Mật khẩu';
+        if (!val) { toast(`[${this.label}] Chưa có ${lbl} trong bảng Account`, true); return; }
+        sendRegValToPhone(this, lbl, val, field, itemId);
+      });
+    }
+    this.el('floatVoucherBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (Date.now() - justDraggedGenAt < 250) return;
+      this.doSendVoucher();
+    });
     setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
     this.el('regRefreshBtn').addEventListener('click', () => loadRegAccount(true));
     this.el('regStartBtn').addEventListener('click', () => startRegAcc(this));
@@ -2505,6 +2528,27 @@ function sendGeneratedToSlot(slot, kind) {
   toast(`[${slot.label}] Đã gửi ${label}: ${val}`);
 }
 
+function clampFloatingGenPos(slot) {
+  const floatEl = slot.el('phoneGenFloat');
+  const stage = slot.el('screenStage');
+  if (!floatEl || !stage) return;
+  const sw = stage.clientWidth;
+  const sh = stage.clientHeight;
+  const fw = floatEl.offsetWidth;
+  const fh = floatEl.offsetHeight;
+  if (!sw || !sh || !fw || !fh) return;
+  if (floatEl.style.left && floatEl.style.left !== 'auto') {
+    const curL = parseFloat(floatEl.style.left) || 4;
+    const maxL = Math.max(4, sw - fw - 4);
+    floatEl.style.left = `${Math.min(maxL, Math.max(4, Math.round(curL)))}px`;
+  }
+  if (floatEl.style.top && floatEl.style.top !== 'auto') {
+    const curT = parseFloat(floatEl.style.top) || 8;
+    const maxT = Math.max(4, sh - fh - 4);
+    floatEl.style.top = `${Math.min(maxT, Math.max(4, Math.round(curT)))}px`;
+  }
+}
+
 function setupFloatingGenDrag(slot, onDragged) {
   const floatEl = slot.el('phoneGenFloat');
   const stage = slot.el('screenStage');
@@ -2516,8 +2560,15 @@ function setupFloatingGenDrag(slot, onDragged) {
       floatEl.style.left = `${Math.max(4, saved.left)}px`;
       floatEl.style.top = `${Math.max(4, saved.top)}px`;
       floatEl.style.right = 'auto';
+      requestAnimationFrame(() => clampFloatingGenPos(slot));
     }
   } catch {}
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(() => clampFloatingGenPos(slot));
+    ro.observe(stage);
+    ro.observe(floatEl);
+  }
+  window.addEventListener('resize', () => clampFloatingGenPos(slot));
 
   let dragState = null;
   floatEl.addEventListener('pointerdown', (e) => {
@@ -2881,7 +2932,24 @@ function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null) {
   renderRegHistory(slot);
 }
 
+function syncFloatingRegButtons(slot) {
+  const d = slot.regState?.data || {};
+  const uBtn = slot.el('floatUserBtn');
+  const pBtn = slot.el('floatPassBtn');
+  if (uBtn) {
+    uBtn.textContent = d.username || 'User: —';
+    uBtn.title = d.username ? `Username: ${d.username} (Click để gửi)` : 'Chưa có Username';
+    uBtn.classList.toggle('is-empty', !d.username);
+  }
+  if (pBtn) {
+    pBtn.textContent = d.password || 'Pass: —';
+    pBtn.title = d.password ? `Mật khẩu: ${d.password} (Click để gửi)` : 'Chưa có Mật khẩu';
+    pBtn.classList.toggle('is-empty', !d.password);
+  }
+}
+
 function renderRegResult(slot) {
+  syncFloatingRegButtons(slot);
   const box = slot.el('regResult');
   if (!box) return;
   const st = slot.regState || {};
