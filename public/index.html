@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 2 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=12">
+  <link rel="stylesheet" href="/app.css?v=13">
 </head>
 <body>
   <header class="topbar">
@@ -120,6 +120,29 @@
     </div>
   </dialog>
 
+  <!-- Dialog Cookie SPC_ST -->
+  <dialog id="spcStModal" aria-labelledby="spcStTitle">
+    <div class="dlg-head">
+      <h1 id="spcStTitle">Cookie SPC_ST</h1>
+      <span class="pill" id="spcStStatus">Chưa lấy</span>
+      <span class="sp"></span>
+      <form method="dialog"><button type="submit" class="btn sm ghost" value="cancel">Đóng</button></form>
+    </div>
+    <div class="small mute" id="spcStInfo" style="margin-bottom:8px"></div>
+    <div id="spcStManualRow" class="input-group" style="margin-bottom:8px" hidden>
+      <input id="spcStManualInput" type="text" placeholder='Nhập "SĐT|Mật khẩu" hoặc "user|pass|SPC_F=…"' style="flex:1">
+      <button type="button" class="btn sm" id="spcStManualBtn">Lấy SPC_ST</button>
+    </div>
+    <div class="small" id="spcStErr" style="color:var(--bad);margin-bottom:8px" hidden></div>
+    <div class="acts" id="spcStIvs" style="margin-bottom:8px" hidden></div>
+    <textarea id="spcStText" readonly spellcheck="false" placeholder="Chưa có Cookie SPC_ST…"></textarea>
+    <div class="acts" style="margin-top:10px">
+      <button type="button" class="btn" id="spcStCopyBtn">Sao chép SPC_ST</button>
+      <button type="button" class="btn soft" id="spcStSendBtn">Gửi vào máy</button>
+      <button type="button" class="btn ghost" id="spcStRefetchBtn">↻ Lấy lại SPC_ST</button>
+    </div>
+  </dialog>
+
   <!-- Dialog Acc tiếp theo (Lượt = 0) -->
   <dialog id="nextAccModal" class="wide-dlg" aria-labelledby="nextAccTitle">
     <div class="dlg-head">
@@ -174,6 +197,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=14"></script>
+  <script src="/app.js?v=16"></script>
 </body>
 </html>

@@ -343,15 +343,13 @@ class PhoneSlot {
               <div class="tab-inner" style="gap:8px">
                 <div class="q-row1">
                   <button type="button" class="btn sm ghost nowrap" id="${k}-qWifiBtn">Cài Wifi</button>
-                  <div class="input-group" style="flex:1;min-width:0">
+                  <button type="button" class="btn sm soft nowrap" id="${k}-qJumpCurBtn" title="Nhảy tới dòng đang chạy trên máy (có nút 🔄)">Dòng hiện tại</button>
+                  <div class="input-group">
                     <input id="${k}-qTxtBox" maxlength="2000" placeholder="Gửi chữ vào máy…">
                     <button type="button" class="btn sm soft" id="${k}-qTxtBtn">Gửi chữ</button>
                   </div>
                 </div>
                 <div class="q-box q-bk-box" id="${k}-qBkBox">
-                  <div style="display:flex;align-items:center;gap:6px">
-                    <button type="button" class="btn sm soft" id="${k}-qJumpCurBtn" title="Nhảy tới dòng đang chạy trên máy (có nút 🔄)">Dòng hiện tại</button>
-                  </div>
                   <div tabindex="0" role="region" aria-label="Danh sách backup ${esc(this.label)}" class="table-wrapper q-bk-wrap scroller">
                     <table class="bk">
                       <tbody id="${k}-qBkList"><tr><td class="mute small">Đang tải…</td></tr></tbody>
@@ -1354,6 +1352,7 @@ class PhoneSlot {
     for (const node of tbody.querySelectorAll('[data-act]')) {
       node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
     }
+    fitThreeRowsScrollWrap(tbody.closest('.q-bk-wrap'), tbody);
   }
 
   highlightCurrentRowInTable(target = 'bk') {
@@ -1363,7 +1362,13 @@ class PhoneSlot {
     if (!row) return null;
     for (const old of tbody.querySelectorAll('tr.bk-row-hit')) old.classList.remove('bk-row-hit');
     row.classList.add('bk-row-hit');
-    row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    if (target === 'q') {
+      const wrap = tbody.closest('.q-bk-wrap');
+      if (wrap) wrap.scrollTo({ top: Math.max(0, row.offsetTop), behavior: 'smooth' });
+      else row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    } else {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
     setTimeout(() => row.classList.remove('bk-row-hit'), 2600);
     return row;
   }
@@ -2036,10 +2041,42 @@ async function boot() {
   }
   if (nodeList[0]) setFocusedSlot(nodeList[0].key);
 
+  bindSpcStModalEvents();
   loadRotProxies();
+  loadRegHistoryFromServer();
   loadRegAccount();
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
 }
+
+function fitThreeRowsScrollWrap(wrap, tbody, thead = null) {
+  if (!wrap || !tbody) return;
+  requestAnimationFrame(() => {
+    const rows = Array.from(tbody.querySelectorAll('tr')).filter((r) => !r.querySelector('td[colspan]'));
+    if (rows.length <= 3) {
+      wrap.style.maxBlockSize = '';
+      return;
+    }
+    const cs = getComputedStyle(wrap);
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+      + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const headH = thead ? thead.getBoundingClientRect().height : 0;
+    const rowsH = rows.slice(0, 3).reduce((sum, r) => sum + r.getBoundingClientRect().height, 0);
+    if (rowsH > 0) wrap.style.maxBlockSize = `${Math.ceil(headH + rowsH + pad)}px`;
+  });
+}
+
+let _refitTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(_refitTimer);
+  _refitTimer = setTimeout(() => {
+    for (const s of appState.slots.values()) {
+      const qTbody = s.el('qBkList');
+      fitThreeRowsScrollWrap(qTbody?.closest('.q-bk-wrap'), qTbody);
+      const hBox = s.el('regHistBox');
+      fitThreeRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'));
+    }
+  }, 120);
+});
 
 // ---------- Tạo Account mới (/api/reg-acc/*) ----------
 function saveSlotRegStoreLocal(slot) {
@@ -2164,34 +2201,70 @@ function mergeServerAndLocalRegHistory(localList = [], serverList = []) {
   return Array.from(byKey.values()).sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
 }
 
+function applyServerRegHistoryPayload(j) {
+  if (!j) return;
+  const needPushHistory = {};
+  const needPushSelected = {};
+  let hasUnsyncedLocal = false;
+
+  for (const s of appState.slots.values()) {
+    const srvList = Array.isArray(j.historyBySlot?.[s.key]) ? j.historyBySlot[s.key] : [];
+    const localList = Array.isArray(s.regHistory) ? s.regHistory : [];
+    if (localList.length) {
+      const srvIds = new Set(srvList.map((x) => x.id));
+      for (const loc of localList) {
+        const srvMatch = srvList.find((x) => x.id === loc.id);
+        if (!srvMatch || (!srvMatch.sentUser && loc.sentUser) || (!srvMatch.sentPass && loc.sentPass) || (!srvMatch.data?.spc_st && loc.data?.spc_st)) {
+          hasUnsyncedLocal = true;
+        }
+        if (!srvIds.has(loc.id)) hasUnsyncedLocal = true;
+      }
+      if (hasUnsyncedLocal) {
+        needPushHistory[s.key] = localList;
+        if (s.regSelectedId) needPushSelected[s.key] = s.regSelectedId;
+      }
+    }
+
+    if (srvList.length || localList.length) {
+      s.regHistory = mergeServerAndLocalRegHistory(localList, srvList);
+      const srvSel = j.selectedBySlot?.[s.key];
+      const targetId = s.regSelectedId || srvSel || s.regHistory[0]?.id || '';
+      const picked = s.regHistory.find((x) => x.id === targetId) || s.regHistory[0] || null;
+      if (picked) {
+        s.regSelectedId = picked.id;
+        if (!s.regState?.pending) {
+          s.regState = {
+            pending: false,
+            itemId: picked.id,
+            updatedAt: picked.updatedAt || picked.createdAt || Date.now(),
+            data: picked.data,
+            sheet: picked.sheet || null,
+          };
+        }
+      }
+      saveSlotRegStoreLocal(s);
+      renderRegResult(s);
+      renderRegHistory(s);
+    }
+  }
+
+  if (hasUnsyncedLocal && Object.keys(needPushHistory).length) {
+    post('/api/reg-acc/sync', { historyBySlot: needPushHistory, selectedBySlot: needPushSelected }).catch(() => {});
+  }
+}
+
+async function loadRegHistoryFromServer() {
+  try {
+    const j = await api('/api/reg-acc/history');
+    applyServerRegHistoryPayload(j);
+  } catch {}
+}
+
 async function loadRegAccount(showToast = false) {
   try {
     const j = await api('/api/reg-acc/account');
     appState.regAcc = j;
-    for (const s of appState.slots.values()) {
-      const srvList = Array.isArray(j.historyBySlot?.[s.key]) ? j.historyBySlot[s.key] : [];
-      if (srvList.length || (s.regHistory && s.regHistory.length)) {
-        s.regHistory = mergeServerAndLocalRegHistory(s.regHistory, srvList);
-        const srvSel = j.selectedBySlot?.[s.key];
-        const targetId = s.regSelectedId || srvSel || s.regHistory[0]?.id || '';
-        const picked = s.regHistory.find((x) => x.id === targetId) || s.regHistory[0] || null;
-        if (picked) {
-          s.regSelectedId = picked.id;
-          if (!s.regState?.pending) {
-            s.regState = {
-              pending: false,
-              itemId: picked.id,
-              updatedAt: picked.updatedAt || picked.createdAt || Date.now(),
-              data: picked.data,
-              sheet: picked.sheet || null,
-            };
-          }
-        }
-        saveSlotRegStoreLocal(s);
-        renderRegResult(s);
-        renderRegHistory(s);
-      }
-    }
+    applyServerRegHistoryPayload(j);
     syncRegControls();
     if (showToast) toast(`Credits tạo acc: ${j.credits} (hôm nay: ${j.regToday})`);
   } catch (e) {
@@ -2306,8 +2379,7 @@ function renderRegResult(slot) {
     </div>
   ` : '';
 
-  const stErrHtml = st.stError ? `<div class="small" style="color:var(--bad)">✖ Lấy SPC_ST: ${esc(st.stError)}</div>` : '';
-
+  const stErrHtml = '';
   box.innerHTML = `
     ${statusHtml}
     <div class="reg-active-wrap scroller">
@@ -2355,19 +2427,12 @@ function renderRegResult(slot) {
               </div>
             </td>
             <td>
-              <div class="reg-cell-stack">
-                <span class="mono ${d.spc_st ? '' : 'mute'}">${esc(d.spc_st ? trunc(d.spc_st, 16) : 'Chưa có')}</span>
-                <div class="reg-cell-btns">
-                  <button type="button" class="btn xs" data-reg-fetch-st ${slot._fetchingSt ? 'disabled' : ''}>${slot._fetchingSt ? '⏳' : 'Lấy SPC_ST'}</button>
-                  ${d.spc_st ? `<button type="button" class="btn xs soft" data-rcopy="spc_st">Copy</button><button type="button" class="btn xs ghost" data-rsend="spc_st">Gửi</button>` : ''}
-                </div>
-              </div>
+              <button type="button" class="btn xs" data-reg-fetch-st>${slot._fetchingSt ? '⏳ Đang lấy…' : 'Lấy SPC_ST'}</button>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-    ${ivsHtml}
     ${stErrHtml}
   `;
 
@@ -2383,10 +2448,8 @@ function renderRegResult(slot) {
     const key = btn.dataset.rsend;
     btn.addEventListener('click', () => sendRegValToPhone(slot, labels[key] || key, d[key], key, itemId));
   }
-  box.querySelector('[data-reg-fetch-st]')?.addEventListener('click', () => fetchSpcStForSlot(slot));
-  for (const btn of box.querySelectorAll('[data-ivs-m]')) {
-    btn.addEventListener('click', () => selectLoginIvs(slot, btn.dataset.ivsM));
-  }
+  box.querySelector('[data-reg-fetch-st]')?.addEventListener('click', () => openSpcStModal(slot));
+  if (appState.spcStModalSlotKey === slot.key && $('spcStModal')?.open) renderSpcStModal();
 }
 
 function renderRegHistory(slot) {
@@ -2400,6 +2463,7 @@ function renderRegHistory(slot) {
         <tbody><tr><td colspan="4" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
+    box.style.maxBlockSize = '';
     return;
   }
 
@@ -2447,35 +2511,161 @@ function renderRegHistory(slot) {
   for (const btn of box.querySelectorAll('[data-reg-pick]')) {
     btn.addEventListener('click', () => selectRegHistoryItem(slot, btn.dataset.regPick));
   }
+  fitThreeRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'));
 }
 
-async function fetchSpcStForSlot(slot) {
+let _spcStModalBound = false;
+function bindSpcStModalEvents() {
+  if (_spcStModalBound) return;
+  _spcStModalBound = true;
+  $('spcStCopyBtn')?.addEventListener('click', () => {
+    const val = $('spcStText')?.value || '';
+    if (!val) { toast('Chưa có SPC_ST để sao chép', true); return; }
+    copyRegVal('SPC_ST', val);
+  });
+  $('spcStSendBtn')?.addEventListener('click', () => {
+    const slot = appState.slots.get(appState.spcStModalSlotKey);
+    const val = $('spcStText')?.value || '';
+    if (!slot || !val) { toast('Chưa có SPC_ST để gửi', true); return; }
+    sendRegValToPhone(slot, 'SPC_ST', val);
+  });
+  $('spcStRefetchBtn')?.addEventListener('click', () => {
+    const slot = appState.slots.get(appState.spcStModalSlotKey);
+    if (!slot) return;
+    const d = slot.regState?.data || {};
+    if ((d.phone || d.username) && d.password) {
+      fetchSpcStForSlot(slot, true);
+    } else {
+      const row = $('spcStManualRow');
+      if (row) row.hidden = false;
+      $('spcStManualInput')?.focus();
+    }
+  });
+  $('spcStManualBtn')?.addEventListener('click', () => {
+    const slot = appState.slots.get(appState.spcStModalSlotKey);
+    const raw = $('spcStManualInput')?.value.trim() || '';
+    if (!slot || !raw) { toast('Nhập SĐT|Mật khẩu hoặc user|pass|SPC_F=…', true); return; }
+    fetchSpcStForSlot(slot, true, raw);
+  });
+  $('spcStManualInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('spcStManualBtn')?.click();
+  });
+}
+
+function renderSpcStModal() {
+  const modal = $('spcStModal');
+  if (!modal) return;
+  const slot = appState.slots.get(appState.spcStModalSlotKey);
+  if (!slot) return;
+  const st = slot.regState || {};
+  const d = st.data || {};
+
+  $('spcStTitle').textContent = `[${slot.label}] Cookie SPC_ST`;
+  $('spcStInfo').textContent = [d.phone ? `SĐT: ${d.phone}` : '', d.username ? `User: ${d.username}` : ''].filter(Boolean).join(' · ') || 'Chưa chọn tài khoản — có thể nhập thủ công bên dưới';
+
+  const statusPill = $('spcStStatus');
+  const errEl = $('spcStErr');
+  const ivsEl = $('spcStIvs');
+  const manualRow = $('spcStManualRow');
+  const txtEl = $('spcStText');
+
+  const hasCreds = Boolean((d.phone || d.username) && d.password);
+  if (manualRow) manualRow.hidden = hasCreds && !slot._showManualSpcSt;
+
+  if (slot._fetchingSt) {
+    statusPill.textContent = '⏳ Đang lấy…';
+    statusPill.className = 'pill warn';
+  } else if (st.ivs) {
+    statusPill.textContent = 'Cần xác minh IVS';
+    statusPill.className = 'pill warn';
+  } else if (d.spc_st) {
+    statusPill.textContent = 'Đã có SPC_ST';
+    statusPill.className = 'pill ok';
+  } else {
+    statusPill.textContent = 'Chưa có';
+    statusPill.className = 'pill';
+  }
+
+  if (st.stError) {
+    errEl.textContent = `✖ ${st.stError}`;
+    errEl.hidden = false;
+  } else {
+    errEl.textContent = '';
+    errEl.hidden = true;
+  }
+
+  if (st.ivs) {
+    ivsEl.hidden = false;
+    ivsEl.innerHTML = `
+      <span class="pill warn">IVS: ${esc(st.ivs.msg || 'Chọn xác minh')}</span>
+      ${!st.ivs.polling ? `
+        <button type="button" class="btn xs soft" data-modal-ivs="device">Xác minh App</button>
+        <button type="button" class="btn xs soft" data-modal-ivs="email">Email</button>
+        <button type="button" class="btn xs soft" data-modal-ivs="qr">QR</button>
+      ` : `<span class="small mute">Đang chờ xác nhận…</span>`}
+    `;
+    for (const btn of ivsEl.querySelectorAll('[data-modal-ivs]')) {
+      btn.addEventListener('click', () => selectLoginIvs(slot, btn.dataset.modalIvs));
+    }
+  } else {
+    ivsEl.hidden = true;
+    ivsEl.innerHTML = '';
+  }
+
+  txtEl.value = d.spc_st || '';
+  $('spcStCopyBtn').disabled = !d.spc_st;
+  $('spcStSendBtn').disabled = !d.spc_st;
+  $('spcStRefetchBtn').disabled = Boolean(slot._fetchingSt);
+}
+
+function openSpcStModal(slot) {
+  appState.spcStModalSlotKey = slot.key;
+  const d = slot.regState?.data || {};
+  slot._showManualSpcSt = !((d.phone || d.username) && d.password);
+  renderSpcStModal();
+  if (!$('spcStModal').open) $('spcStModal').showModal();
+  if (!d.spc_st && !slot._fetchingSt && (d.phone || d.username) && d.password) {
+    fetchSpcStForSlot(slot, false);
+  }
+}
+
+async function fetchSpcStForSlot(slot, force = false, manualInput = '') {
   if (slot._fetchingSt) return;
   const d = slot.regState?.data || {};
+  if (!force && d.spc_st && !manualInput) {
+    renderSpcStModal();
+    return;
+  }
   const itemId = slot.regState?.itemId || slot.regSelectedId || '';
   const payload = { slotKey: slot.key, itemId };
 
-  if ((d.phone || d.username) && d.password) {
+  if (manualInput) {
+    payload.input = manualInput;
+  } else if ((d.phone || d.username) && d.password) {
     if (d.phone) payload.phone = d.phone;
     else payload.username = d.username;
     payload.password = d.password;
     if (d.spc_f) payload.spc_f = d.spc_f;
   } else {
-    const inp = prompt('Nhập tài khoản dạng "SĐT|Mật khẩu" hoặc "user|pass|SPC_F=..." để lấy SPC_ST:');
-    if (!inp || !inp.trim()) return;
-    payload.input = inp.trim();
+    slot._showManualSpcSt = true;
+    renderSpcStModal();
+    $('spcStManualInput')?.focus();
+    return;
   }
 
   slot._fetchingSt = true;
-  if (slot.regState) slot.regState.stError = '';
+  if (!slot.regState) slot.regState = { pending: false, data: {}, sheet: null };
+  slot.regState.stError = '';
+  slot.regState.ivs = null;
   renderRegResult(slot);
+  renderSpcStModal();
 
   try {
     const res = await post('/api/reg-acc/login', payload);
     if (res.need_verify && res.sessionId) {
-      if (!slot.regState) slot.regState = { pending: false, data: {}, sheet: null };
       slot.regState.ivs = { sessionId: res.sessionId, msg: res.msg || 'Cần xác minh đăng nhập', polling: false };
       renderRegResult(slot);
+      renderSpcStModal();
       slot.logln(`Lấy SPC_ST cần xác minh IVS (${res.sessionId})`);
       toast(`[${slot.label}] Chọn phương thức xác minh IVS`, true);
       return;
@@ -2515,11 +2705,13 @@ async function fetchSpcStForSlot(slot) {
   } catch (e) {
     if (slot.regState) slot.regState.stError = e.message;
     renderRegResult(slot);
+    renderSpcStModal();
     slot.logln(`✖ Lấy SPC_ST lỗi: ${e.message}`, 'bad');
     toast(`[${slot.label}] ${e.message}`, true);
   } finally {
     slot._fetchingSt = false;
     renderRegResult(slot);
+    renderSpcStModal();
   }
 }
 
@@ -2530,11 +2722,13 @@ async function selectLoginIvs(slot, method) {
   ivs.polling = true;
   ivs.msg = `Đang gửi yêu cầu ${method}…`;
   renderRegResult(slot);
+  renderSpcStModal();
 
   try {
     const sel = await post('/api/reg-acc/login-select', { sessionId: ivs.sessionId, method });
     ivs.msg = sel.msg || `Chờ xác minh (${method})…`;
     renderRegResult(slot);
+    renderSpcStModal();
 
     for (let i = 0; i < 45; i++) {
       await new Promise((r) => setTimeout(r, 2500));
@@ -2562,8 +2756,10 @@ async function selectLoginIvs(slot, method) {
           saveSlotRegStoreLocal(slot);
           renderRegResult(slot);
           renderRegHistory(slot);
+          renderSpcStModal();
         } else {
           upsertRegHistoryItem(slot, mergedData, null);
+          renderSpcStModal();
         }
         toast(`[${slot.label}] Đã lấy Cookie SPC_ST thành công!`);
         return;
@@ -2579,6 +2775,7 @@ async function selectLoginIvs(slot, method) {
       slot.regState.stError = e.message;
     }
     renderRegResult(slot);
+    renderSpcStModal();
     toast(`[${slot.label}] ${e.message}`, true);
   }
 }

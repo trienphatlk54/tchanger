@@ -58,7 +58,10 @@ const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com
 const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
 
 const pandaRotateMeta = new Map();
-const REG_SAVED_FILE = path.join(__dirname, '.reg-saved.json');
+const REG_SAVED_FILE = process.env.REG_SAVED_FILE
+  ? path.resolve(process.env.REG_SAVED_FILE)
+  : (fs.existsSync('/data') ? '/data/.reg-saved.json' : path.join(__dirname, '.reg-saved.json'));
+const regActiveJobWatchers = new Set();
 let regStore = { historyBySlot: {}, selectedBySlot: {} };
 try {
   if (fs.existsSync(REG_SAVED_FILE)) {
@@ -91,17 +94,38 @@ try {
 
 function persistRegStore() {
   try {
+    const dir = path.dirname(REG_SAVED_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(REG_SAVED_FILE, JSON.stringify(regStore, null, 2), 'utf8');
   } catch {}
 }
 
-function addRegHistoryItem(slotKey, data, sheet = null) {
+function addRegHistoryItem(slotKey, data, sheet = null, jobId = '') {
   if (!slotKey || !data) return null;
+  const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
+  const dup = list.find((x) => {
+    if (jobId && x.jobId && x.jobId === jobId) return true;
+    const xd = x.data || {};
+    return Boolean(
+      (data.phone && xd.phone && data.phone === xd.phone && data.username === xd.username) ||
+      (data.accountLine && xd.accountLine && data.accountLine === xd.accountLine)
+    );
+  });
   const now = Date.now();
+  if (dup) {
+    dup.data = { ...(dup.data || {}), ...data };
+    if (sheet) dup.sheet = sheet;
+    if (jobId) dup.jobId = jobId;
+    dup.updatedAt = now;
+    regStore.selectedBySlot[slotKey] = dup.id;
+    persistRegStore();
+    return dup;
+  }
   const id = `reg_${now}_${crypto.randomBytes(3).toString('hex')}`;
   const item = {
     id,
     slotKey,
+    jobId: jobId || undefined,
     createdAt: now,
     updatedAt: now,
     data,
@@ -109,13 +133,104 @@ function addRegHistoryItem(slotKey, data, sheet = null) {
     sentUser: false,
     sentPass: false,
   };
-  const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
   list.unshift(item);
-  if (list.length > 200) list.length = 200;
+  if (list.length > 1000) list.length = 1000;
   regStore.historyBySlot[slotKey] = list;
   regStore.selectedBySlot[slotKey] = id;
   persistRegStore();
   return item;
+}
+
+function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) {
+  let changed = false;
+  if (incomingHistory && typeof incomingHistory === 'object') {
+    for (const [sk, arr] of Object.entries(incomingHistory)) {
+      if (!sk || !Array.isArray(arr) || !arr.length) continue;
+      const curList = Array.isArray(regStore.historyBySlot[sk]) ? regStore.historyBySlot[sk] : [];
+      const byId = new Map();
+      const fp = (it) => {
+        const d = it?.data || {};
+        return d.accountLine || `${d.phone || ''}|${d.username || ''}|${it?.createdAt || 0}`;
+      };
+      const byFp = new Map();
+      for (const it of curList) {
+        if (!it?.id) continue;
+        byId.set(it.id, it);
+        byFp.set(fp(it), it);
+      }
+      for (const rawIt of arr) {
+        if (!rawIt || !rawIt.data) continue;
+        const itId = String(rawIt.id || `reg_${rawIt.createdAt || Date.now()}`);
+        const existing = byId.get(itId) || byFp.get(fp(rawIt));
+        if (!existing) {
+          const clean = {
+            id: itId,
+            slotKey: sk,
+            jobId: rawIt.jobId || undefined,
+            createdAt: Number(rawIt.createdAt) || Date.now(),
+            updatedAt: Number(rawIt.updatedAt) || Number(rawIt.createdAt) || Date.now(),
+            data: rawIt.data,
+            sheet: rawIt.sheet || null,
+            sentUser: Boolean(rawIt.sentUser),
+            sentPass: Boolean(rawIt.sentPass),
+          };
+          byId.set(clean.id, clean);
+          byFp.set(fp(clean), clean);
+          changed = true;
+        } else {
+          const inUpd = Number(rawIt.updatedAt) || 0;
+          const curUpd = Number(existing.updatedAt) || 0;
+          const prevSpc = existing.data?.spc_st || '';
+          const inSpc = rawIt.data?.spc_st || '';
+          if (inUpd > curUpd || (!prevSpc && inSpc) || (rawIt.sentUser && !existing.sentUser) || (rawIt.sentPass && !existing.sentPass)) {
+            existing.data = inUpd >= curUpd
+              ? { ...(existing.data || {}), ...rawIt.data }
+              : { ...rawIt.data, ...(existing.data || {}) };
+            existing.sentUser = Boolean(existing.sentUser || rawIt.sentUser);
+            existing.sentPass = Boolean(existing.sentPass || rawIt.sentPass);
+            existing.updatedAt = Math.max(curUpd, inUpd, Date.now());
+            changed = true;
+          }
+        }
+      }
+      const merged = Array.from(byId.values())
+        .sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0))
+        .slice(0, 1000);
+      regStore.historyBySlot[sk] = merged;
+    }
+  }
+  if (incomingSelected && typeof incomingSelected === 'object') {
+    for (const [sk, selId] of Object.entries(incomingSelected)) {
+      if (sk && selId && !regStore.selectedBySlot[sk]) {
+        regStore.selectedBySlot[sk] = String(selId);
+        changed = true;
+      }
+    }
+  }
+  if (changed) persistRegStore();
+}
+
+function watchPendingRegJob(jobId, slotKey) {
+  if (!jobId || !slotKey || regActiveJobWatchers.has(jobId)) return;
+  regActiveJobWatchers.add(jobId);
+  (async () => {
+    try {
+      for (let i = 0; i < 95; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        const up = await vubelFetch(`/shopee/reg/status?jobId=${encodeURIComponent(jobId)}`, 'GET');
+        const j = up.json || {};
+        if (!j.pending) {
+          if (j.ok && j.data) {
+            addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId);
+          }
+          break;
+        }
+      }
+    } catch {}
+    finally {
+      regActiveJobWatchers.delete(jobId);
+    }
+  })();
 }
 
 function mergeRegLoginData(slotKey, loginData, itemId = null) {
@@ -892,6 +1007,28 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (p === '/api/reg-acc/history' && req.method === 'GET') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      return sendJson(res, 200, {
+        ok: true,
+        historyBySlot: regStore.historyBySlot,
+        selectedBySlot: regStore.selectedBySlot,
+      });
+    }
+
+    if (p === '/api/reg-acc/sync' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      mergeRegHistoryFromClient(body.historyBySlot, body.selectedBySlot);
+      return sendJson(res, 200, {
+        ok: true,
+        historyBySlot: regStore.historyBySlot,
+        selectedBySlot: regStore.selectedBySlot,
+      });
+    }
+
     if (p === '/api/reg-acc/select' && req.method === 'POST') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
       const raw = await readRequestBody(req);
@@ -995,8 +1132,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
       let savedItem = null;
-      if (!j.pending && j.data && slotKey) {
-        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null);
+      if (j.pending && j.jobId && slotKey) {
+        watchPendingRegJob(j.jobId, slotKey);
+      } else if (!j.pending && j.data && slotKey) {
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '');
       }
       return sendJson(res, 200, {
         ok: true,
@@ -1029,7 +1168,7 @@ const server = http.createServer(async (req, res) => {
       }
       let savedItem = null;
       if (!j.pending && j.ok && j.data && slotKey) {
-        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null);
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId);
       }
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
