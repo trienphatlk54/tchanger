@@ -358,11 +358,11 @@ class PhoneSlot {
                     <button type="button" class="btn sm soft" id="${k}-qTxtBtn">Gửi chữ</button>
                   </div>
                 </div>
-                <div class="input-group q-voucher-row">
-                  <input id="${k}-qVoucherBox" maxlength="2000" placeholder="Nhập voucher…">
-                  <button type="button" class="btn sm soft" id="${k}-qVoucherBtn">Gửi voucher</button>
-                </div>
                 <div class="q-gen-row" id="${k}-qGenRow">
+                  <div class="input-group q-voucher-grp">
+                    <input id="${k}-qVoucherBox" maxlength="2000" placeholder="Voucher…">
+                    <button type="button" class="btn sm soft" id="${k}-qVoucherBtn">Gửi voucher</button>
+                  </div>
                   <button type="button" class="btn sm soft" id="${k}-qGenNameBtn" data-qgen="name">Tạo tên</button>
                   <button type="button" class="btn sm soft" id="${k}-qGenPhoneBtn" data-qgen="phone">Tạo SĐT</button>
                   <button type="button" class="btn sm soft" id="${k}-qGenAddrBtn" data-qgen="addr">Tạo địa chỉ</button>
@@ -2885,23 +2885,14 @@ function renderRegResult(slot) {
         </thead>
         <tbody>
           <tr>
-            <td>
-              <div class="reg-cell-stack">
-                <span class="mono">${esc(d.phone || '—')}</span>
-                ${d.phone ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="phone">Copy</button><button type="button" class="btn xs ghost" data-rsend="phone">Gửi</button></div>` : ''}
-              </div>
+            <td${d.phone ? ` class="reg-send-cell" data-rsend="phone" tabindex="0" role="button" title="Click để gửi SĐT vào máy"` : ''}>
+              <span class="mono">${esc(d.phone || '—')}</span>
             </td>
-            <td>
-              <div class="reg-cell-stack">
-                <span class="mono">${esc(d.username || '—')}</span>
-                ${d.username ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="username">Copy</button><button type="button" class="btn xs ghost" data-rsend="username">Gửi</button></div>` : ''}
-              </div>
+            <td${d.username ? ` class="reg-send-cell" data-rsend="username" tabindex="0" role="button" title="Click để gửi Username vào máy"` : ''}>
+              <span class="mono">${esc(d.username || '—')}</span>
             </td>
-            <td>
-              <div class="reg-cell-stack">
-                <span class="mono">${esc(d.password || '—')}</span>
-                ${d.password ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="password">Copy</button><button type="button" class="btn xs ghost" data-rsend="password">Gửi</button></div>` : ''}
-              </div>
+            <td${d.password ? ` class="reg-send-cell" data-rsend="password" tabindex="0" role="button" title="Click để gửi Mật khẩu vào máy"` : ''}>
+              <span class="mono">${esc(d.password || '—')}</span>
             </td>
             <td>
               <span class="small mute">${esc(createdStr)}</span>
@@ -2920,13 +2911,16 @@ function renderRegResult(slot) {
     phone: 'SĐT', password: 'Mật khẩu', username: 'Username',
     accountLine: 'Dòng acc', spc_st: 'SPC_ST', cookie_vubel: 'cookie_vubel', spc_f: 'SPC_F',
   };
-  for (const btn of box.querySelectorAll('[data-rcopy]')) {
-    const key = btn.dataset.rcopy;
-    btn.addEventListener('click', () => copyRegVal(labels[key] || key, d[key]));
-  }
-  for (const btn of box.querySelectorAll('[data-rsend]')) {
-    const key = btn.dataset.rsend;
-    btn.addEventListener('click', () => sendRegValToPhone(slot, labels[key] || key, d[key], key, itemId));
+  for (const cell of box.querySelectorAll('[data-rsend]')) {
+    const key = cell.dataset.rsend;
+    const sendFn = () => sendRegValToPhone(slot, labels[key] || key, d[key], key, itemId);
+    cell.addEventListener('click', sendFn);
+    cell.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        sendFn();
+      }
+    });
   }
   box.querySelector('[data-reg-fetch-st]')?.addEventListener('click', () => openSpcStModal(slot));
   if (appState.spcStModalSlotKey === slot.key && $('spcStModal')?.open) renderSpcStModal();

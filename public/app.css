@@ -606,24 +606,39 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
 .q-gen-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  gap: 4px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.q-gen-row > .q-voucher-grp {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.q-gen-row > .q-voucher-grp input {
+  padding: 4px 6px;
+  font-size: 11px;
+  height: 26px;
+}
+.q-gen-row > .q-voucher-grp .btn.sm {
+  padding: 4px 6px;
+  font-size: 11px;
+  height: 26px;
+  white-space: nowrap;
 }
 .q-gen-row > .btn.sm {
-  flex: 1 1 0;
-  padding: 4px 8px;
-  font-size: 11.5px;
+  flex: 0 0 auto;
+  padding: 4px 6px;
+  font-size: 11px;
+  height: 26px;
   white-space: nowrap;
 }
-
-.q-voucher-row input {
-  padding: 5px 8px;
-  font-size: 12px;
-}
-.q-voucher-row .btn.sm {
-  padding: 5px 9px;
-  font-size: 11.5px;
-  white-space: nowrap;
+@media (max-width: 440px) {
+  .q-gen-row { gap: 3px; }
+  .q-gen-row > .btn.sm,
+  .q-gen-row > .q-voucher-grp .btn.sm {
+    padding: 3px 4px;
+    font-size: 10px;
+  }
 }
 
 .q-box {
@@ -771,6 +786,16 @@ table.reg-tbl .btn.xs {
   padding: 2px 4px;
   font-size: 10px;
   white-space: nowrap;
+}
+
+table.reg-tbl td.reg-send-cell {
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+table.reg-tbl td.reg-send-cell:hover,
+table.reg-tbl td.reg-send-cell:focus-visible {
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  outline: none;
 }
 
 table.reg-tbl tbody tr:last-child td {
