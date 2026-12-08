@@ -317,9 +317,15 @@ class PhoneSlot {
             <button type="button" class="btn sm soft" id="${k}-zoomBtn">Phóng</button>
             <button type="button" class="btn sm soft" id="${k}-viewBtn">Tắt</button>
           </div>
-          <div class="screen-stage">
+          <div class="screen-stage" id="${k}-screenStage">
             <canvas class="phone-canvas" id="${k}-screen" width="496" height="1024" tabindex="0" style="display:none"></canvas>
             <div class="screen-off" id="${k}-off">Đang mở màn hình…</div>
+            <div class="phone-gen-float" id="${k}-phoneGenFloat" aria-label="Tạo dữ liệu nhanh trên màn hình">
+              <div class="phone-gen-head" title="Kéo để di chuyển">⋮⋮</div>
+              <button type="button" class="phone-gen-btn" data-qgen="name">Tạo tên</button>
+              <button type="button" class="phone-gen-btn" data-qgen="phone">Tạo SĐT</button>
+              <button type="button" class="phone-gen-btn" data-qgen="addr">Tạo địa chỉ</button>
+            </div>
           </div>
           <div class="keys">
             <button type="button" id="${k}-backBtn">◀ Back</button>
@@ -348,6 +354,11 @@ class PhoneSlot {
                     <input id="${k}-qTxtBox" maxlength="2000" placeholder="Gửi chữ vào máy…">
                     <button type="button" class="btn sm soft" id="${k}-qTxtBtn">Gửi chữ</button>
                   </div>
+                </div>
+                <div class="q-gen-row" id="${k}-qGenRow">
+                  <button type="button" class="btn sm soft" id="${k}-qGenNameBtn" data-qgen="name">Tạo tên</button>
+                  <button type="button" class="btn sm soft" id="${k}-qGenPhoneBtn" data-qgen="phone">Tạo SĐT</button>
+                  <button type="button" class="btn sm soft" id="${k}-qGenAddrBtn" data-qgen="addr">Tạo địa chỉ</button>
                 </div>
                 <div class="q-box q-bk-box" id="${k}-qBkBox">
                   <div tabindex="0" role="region" aria-label="Danh sách backup ${esc(this.label)}" class="table-wrapper q-bk-wrap scroller">
@@ -579,6 +590,15 @@ class PhoneSlot {
     this.el('qTxtBtn').addEventListener('click', () => this.doSendText(this.el('qTxtBox')));
     this.el('qTxtBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendText(this.el('qTxtBox')); });
     this.el('qJumpCurBtn')?.addEventListener('click', () => this.jumpToCurrentBackupRow('q'));
+    let justDraggedGenAt = 0;
+    for (const btn of this.root.querySelectorAll('[data-qgen]')) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (Date.now() - justDraggedGenAt < 250) return;
+        sendGeneratedToSlot(this, btn.dataset.qgen);
+      });
+    }
+    setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
     this.el('regRefreshBtn').addEventListener('click', () => loadRegAccount(true));
     this.el('regStartBtn').addEventListener('click', () => startRegAcc(this));
 
@@ -2145,6 +2165,130 @@ window.addEventListener('resize', () => {
     }
   }, 120);
 });
+
+const VN_POPULAR_NAMES = [
+  'Minh Anh', 'Gia Huy', 'Ngọc Hân', 'Tuấn Kiệt', 'Thanh Thảo', 'Hoàng Nam',
+  'Khánh Linh', 'Đức Anh', 'Bảo Ngọc', 'Anh Quân', 'Thảo Vy', 'Quốc Bảo',
+  'Phương Anh', 'Trung Kiên', 'Hải Yến', 'Tấn Phát', 'Thùy Linh', 'Nhật Minh',
+  'Ngọc Ánh', 'Văn Hùng', 'Thị Hoa', 'Đình Phong', 'Mỹ Duyên', 'Hoài An',
+  'Kim Ngân', 'Trọng Nghĩa', 'Thanh Tâm', 'Bích Ngọc', 'Xuân Trường', 'Hồng Nhung',
+  'Quang Huy', 'Lan Anh', 'Thành Đạt', 'Bảo Trâm', 'Chí Công', 'Diệu Linh',
+  'Hữu Phước', 'Thiên Ân', 'Mai Phương', 'Gia Hân', 'Phúc An', 'Kiều Trang',
+  'Mạnh Hùng', 'Tuyết Nhi', 'Huy Hoàng', 'Khả Hân', 'Ngọc Diệp', 'Đức Thắng',
+  'Quỳnh Chi', 'Anh Thư', 'Công Minh', 'Thanh Trúc', 'Tiến Đạt', 'Yến Nhi',
+  'Sơn Tùng', 'Thảo Nguyên', 'Đăng Khoa', 'Ngọc Trâm', 'Việt Anh', 'Bảo Châu',
+  'Minh Quân', 'Thanh Huyền', 'Tuấn Anh', 'Tú Anh', 'Hải Đăng', 'Hoàng Yến',
+  'Minh Khang', 'Khánh Vy', 'Tài Lộc', 'Ngọc Mai', 'Hồng Hạnh', 'Xuân Mai',
+  'Đức Trọng', 'Thu Hà', 'Quang Dũng', 'Ngọc Lan', 'Thế Vinh', 'Hà My',
+  'Bá Thành', 'Diễm My', 'Gia Hưng', 'Ánh Tuyết', 'Thái Sơn', 'Kim Chi',
+  'Trung Hiếu', 'Thùy Dương', 'Trí Dũng', 'Bích Trâm', 'Nam Khánh', 'Ngọc Bích',
+  'Chí Bảo', 'Thu Thảo', 'Phú Quý', 'Minh Thư', 'Thanh Tùng', 'Hồng Ân',
+  'Minh Nhật', 'Thanh Bình', 'Anh Khoa', 'Minh Tú', 'Thủy Tiên', 'Minh Triết',
+  'Hoàng Bách', 'Bảo Long', 'Cẩm Tú', 'Kỳ Duyên', 'Phúc Thịnh', 'Tường Vy',
+  'Quốc Khánh', 'Thanh Hằng', 'Ngọc Quyên', 'Đức Long', 'Gia Bảo', 'Hoàng Anh',
+  'Thanh Phong', 'Thúy Nga', 'Hoàng Long', 'Duy Khang', 'Hạ Vy', 'Tâm Anh',
+];
+const _recentGenNames = [];
+
+function pickPopularVnName() {
+  const pool = VN_POPULAR_NAMES.filter((n) => !_recentGenNames.includes(n));
+  const src = pool.length ? pool : VN_POPULAR_NAMES;
+  const picked = src[Math.floor(Math.random() * src.length)];
+  _recentGenNames.push(picked);
+  if (_recentGenNames.length > 12) _recentGenNames.shift();
+  return picked;
+}
+
+function generateVnPhone099() {
+  const prefixes = ['0998', '0997', '0996'];
+  const pfx = prefixes[Math.floor(Math.random() * prefixes.length)];
+  const tail = String(Math.floor(Math.random() * 1000000)).padStart(6, '0');
+  return `${pfx}${tail}`;
+}
+
+function sendGeneratedToSlot(slot, kind) {
+  if (kind === 'addr') {
+    toast(`[${slot.label}] Tính năng Tạo địa chỉ sẽ bổ sung sau`);
+    return;
+  }
+  const val = kind === 'phone' ? generateVnPhone099() : pickPopularVnName();
+  const label = kind === 'phone' ? 'SĐT' : 'Tên';
+  if (!slot.P) {
+    toast(`[${slot.label}] Màn hình chưa kết nối (đã tạo ${label}: ${val})`, true);
+    return;
+  }
+  slot.P.pasteText(val);
+  slot.logln(`Đã gửi ${label}: ${val}`);
+  toast(`[${slot.label}] Đã gửi ${label}: ${val}`);
+}
+
+function setupFloatingGenDrag(slot, onDragged) {
+  const floatEl = slot.el('phoneGenFloat');
+  const stage = slot.el('screenStage');
+  if (!floatEl || !stage) return;
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(`tc-gen-pos-${slot.key}`) || 'null');
+    if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) {
+      floatEl.style.left = `${Math.max(4, saved.left)}px`;
+      floatEl.style.top = `${Math.max(4, saved.top)}px`;
+      floatEl.style.right = 'auto';
+    }
+  } catch {}
+
+  let dragState = null;
+  floatEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const sRect = stage.getBoundingClientRect();
+    const fRect = floatEl.getBoundingClientRect();
+    dragState = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origLeft: fRect.left - sRect.left,
+      origTop: fRect.top - sRect.top,
+      stageW: sRect.width,
+      stageH: sRect.height,
+      boxW: fRect.width,
+      boxH: fRect.height,
+      moved: false,
+    };
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!dragState || e.pointerId !== dragState.id) return;
+    const dx = e.clientX - dragState.startX;
+    const dy = e.clientY - dragState.startY;
+    if (!dragState.moved && Math.hypot(dx, dy) < 6) return;
+    dragState.moved = true;
+    floatEl.classList.add('is-dragging');
+    const maxL = Math.max(4, dragState.stageW - dragState.boxW - 4);
+    const maxT = Math.max(4, dragState.stageH - dragState.boxH - 4);
+    const left = Math.min(maxL, Math.max(4, Math.round(dragState.origLeft + dx)));
+    const top = Math.min(maxT, Math.max(4, Math.round(dragState.origTop + dy)));
+    floatEl.style.left = `${left}px`;
+    floatEl.style.top = `${top}px`;
+    floatEl.style.right = 'auto';
+  });
+
+  const endDrag = (e) => {
+    if (!dragState || e.pointerId !== dragState.id) return;
+    const wasMoved = dragState.moved;
+    dragState = null;
+    floatEl.classList.remove('is-dragging');
+    if (wasMoved) {
+      if (onDragged) onDragged();
+      try {
+        localStorage.setItem(`tc-gen-pos-${slot.key}`, JSON.stringify({
+          left: parseFloat(floatEl.style.left) || 4,
+          top: parseFloat(floatEl.style.top) || 8,
+        }));
+      } catch {}
+    }
+  };
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+}
 
 // ---------- Tạo Account mới (/api/reg-acc/*) ----------
 function saveSlotRegStoreLocal(slot) {
