@@ -31,6 +31,7 @@ const appState = {
   rotating: false,
   regAcc: null,
   regActive: null,
+  addressText: '',
 };
 
 const REG_PROVIDERS = [
@@ -355,6 +356,10 @@ class PhoneSlot {
                     <button type="button" class="btn sm soft" id="${k}-qTxtBtn">Gửi chữ</button>
                   </div>
                 </div>
+                <div class="input-group q-voucher-row">
+                  <input id="${k}-qVoucherBox" maxlength="2000" placeholder="Nhập voucher…">
+                  <button type="button" class="btn sm soft" id="${k}-qVoucherBtn">Gửi voucher</button>
+                </div>
                 <div class="q-gen-row" id="${k}-qGenRow">
                   <button type="button" class="btn sm soft" id="${k}-qGenNameBtn" data-qgen="name">Tạo tên</button>
                   <button type="button" class="btn sm soft" id="${k}-qGenPhoneBtn" data-qgen="phone">Tạo SĐT</button>
@@ -589,6 +594,24 @@ class PhoneSlot {
     this.el('qWifiBtn').addEventListener('click', () => this.cmd('wifi', {}));
     this.el('qTxtBtn').addEventListener('click', () => this.doSendText(this.el('qTxtBox')));
     this.el('qTxtBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendText(this.el('qTxtBox')); });
+    const vBox = this.el('qVoucherBox');
+    if (vBox) {
+      try {
+        const sv = localStorage.getItem(`tc-voucher-${k}`);
+        if (sv !== null) vBox.value = sv;
+      } catch {}
+      let vSyncT = null;
+      vBox.addEventListener('input', () => {
+        const val = vBox.value;
+        try { localStorage.setItem(`tc-voucher-${k}`, val); } catch {}
+        clearTimeout(vSyncT);
+        vSyncT = setTimeout(() => {
+          post('/api/app-settings', { voucherSlotKey: k, voucherValue: val }).catch(() => {});
+        }, 350);
+      });
+      vBox.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendVoucher(); });
+    }
+    this.el('qVoucherBtn')?.addEventListener('click', () => this.doSendVoucher());
     this.el('qJumpCurBtn')?.addEventListener('click', () => this.jumpToCurrentBackupRow('q'));
     let justDraggedGenAt = 0;
     for (const btn of this.root.querySelectorAll('[data-qgen]')) {
@@ -932,6 +955,16 @@ class PhoneSlot {
     if (!this.P) { toast(`[${this.label}] Màn hình chưa kết nối`, true); return; }
     this.P.pasteText(t);
     inp.value = '';
+  }
+
+  doSendVoucher() {
+    const inp = this.el('qVoucherBox');
+    const t = inp ? inp.value : '';
+    if (!t.trim()) { toast('Nhập voucher cần gửi', true); return; }
+    if (!this.P) { toast(`[${this.label}] Màn hình chưa kết nối`, true); return; }
+    this.P.pasteText(t);
+    this.logln(`Đã gửi voucher: ${t}`);
+    toast(`[${this.label}] Đã gửi voucher`);
   }
 
   // ---------- Proxy riêng ----------
@@ -2117,11 +2150,58 @@ async function boot() {
   if (nodeList[0]) setFocusedSlot(nodeList[0].key);
 
   bindSpcStModalEvents();
+  loadAppSettings();
   loadRotProxies();
   loadRegHistoryFromServer();
   loadRegAccount();
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
 }
+
+async function loadAppSettings() {
+  try {
+    const localAddr = localStorage.getItem('tc-address-text') || '';
+    if (localAddr) appState.addressText = localAddr;
+  } catch {}
+  try {
+    const j = await api('/api/app-settings');
+    if (j && j.ok) {
+      if (j.addressText) {
+        appState.addressText = j.addressText;
+        try { localStorage.setItem('tc-address-text', j.addressText); } catch {}
+      } else if (appState.addressText) {
+        post('/api/app-settings', { addressText: appState.addressText }).catch(() => {});
+      }
+      const vouchers = j.vouchersBySlot || {};
+      for (const s of appState.slots.values()) {
+        const vBox = s.el('qVoucherBox');
+        if (!vBox) continue;
+        let locHasKey = false;
+        let locVal = '';
+        try {
+          const raw = localStorage.getItem(`tc-voucher-${s.key}`);
+          if (raw !== null) { locHasKey = true; locVal = raw; }
+        } catch {}
+        if (!locHasKey && vouchers[s.key]) {
+          vBox.value = vouchers[s.key];
+          try { localStorage.setItem(`tc-voucher-${s.key}`, vouchers[s.key]); } catch {}
+        } else if (locHasKey && !vouchers[s.key] && locVal) {
+          post('/api/app-settings', { voucherSlotKey: s.key, voucherValue: locVal }).catch(() => {});
+        }
+      }
+    }
+  } catch {}
+}
+
+window.addEventListener('storage', (e) => {
+  if (e.key === 'tc-address-text') {
+    appState.addressText = e.newValue || '';
+  } else if (e.key && e.key.startsWith('tc-voucher-')) {
+    const sk = e.key.slice('tc-voucher-'.length);
+    const s = appState.slots.get(sk);
+    const vBox = s?.el('qVoucherBox');
+    if (vBox && vBox.value !== (e.newValue || '')) vBox.value = e.newValue || '';
+  }
+});
 
 function fitRowsScrollWrap(wrap, tbody, thead = null, maxRows = 3, startRow = null, afterFit = null) {
   if (!wrap || !tbody) return;
@@ -2206,13 +2286,37 @@ function generateVnPhone099() {
   return `${pfx}${tail}`;
 }
 
-function sendGeneratedToSlot(slot, kind) {
-  if (kind === 'addr') {
-    toast(`[${slot.label}] Tính năng Tạo địa chỉ sẽ bổ sung sau`);
-    return;
+const _recentGenAddrs = [];
+function pickSavedAddress() {
+  let raw = appState.addressText || '';
+  if (!raw) {
+    try { raw = localStorage.getItem('tc-address-text') || ''; } catch {}
   }
-  const val = kind === 'phone' ? generateVnPhone099() : pickPopularVnName();
-  const label = kind === 'phone' ? 'SĐT' : 'Tên';
+  const lines = String(raw).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  if (lines.length === 1) return lines[0];
+  const pool = lines.filter((a) => !_recentGenAddrs.includes(a));
+  const src = pool.length ? pool : lines;
+  const picked = src[Math.floor(Math.random() * src.length)];
+  _recentGenAddrs.push(picked);
+  if (_recentGenAddrs.length > Math.min(8, lines.length - 1)) _recentGenAddrs.shift();
+  return picked;
+}
+
+function sendGeneratedToSlot(slot, kind) {
+  let val = '';
+  let label = '';
+  if (kind === 'addr') {
+    val = pickSavedAddress();
+    if (!val) {
+      toast(`[${slot.label}] Chưa có địa chỉ — mở ⚙ Setting để nhập và lưu địa chỉ`, true);
+      return;
+    }
+    label = 'Địa chỉ';
+  } else {
+    val = kind === 'phone' ? generateVnPhone099() : pickPopularVnName();
+    label = kind === 'phone' ? 'SĐT' : 'Tên';
+  }
   if (!slot.P) {
     toast(`[${slot.label}] Màn hình chưa kết nối (đã tạo ${label}: ${val})`, true);
     return;

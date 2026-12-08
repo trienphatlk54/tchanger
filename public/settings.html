@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem('color-scheme') ?? 'light dark';
+    } catch (e) {}
+  </script>
+  <title>TrienChanger — Setting</title>
+  <link rel="stylesheet" href="/app.css?v=18">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>TrienChanger · Setting</span>
+    </div>
+    <a href="/" class="btn sm soft" style="text-decoration:none">← Về trang chính</a>
+    <span class="sp"></span>
+    <label class="small mute theme-label" style="display:inline-flex;align-items:center;gap:6px">
+      <span class="theme-label-txt">Giao diện</span>
+      <select id="themeSelect" style="padding:4px 8px" aria-label="Chọn giao diện">
+        <option value="light dark">Hệ thống</option>
+        <option value="light">Sáng</option>
+        <option value="dark">Tối</option>
+      </select>
+    </label>
+  </header>
+
+  <main class="wrap" style="max-width:760px">
+    <section class="card" id="addrSettingsArea" aria-labelledby="addrAreaTitle" style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h1 id="addrAreaTitle" style="margin:0;font-size:16px">Cài đặt địa chỉ</h1>
+        <span class="pill" id="addrCountPill">0 địa chỉ</span>
+      </div>
+      <div class="small mute">
+        Nhập 1 địa chỉ hoặc danh sách nhiều địa chỉ (mỗi dòng 1 địa chỉ). Khi bấm nút <b>Tạo địa chỉ</b> trên máy, hệ thống sẽ tự lấy ngẫu nhiên 1 dòng trong danh sách này để gửi vào máy.
+      </div>
+      <label class="small mute" for="addrSettingInput">Ô nhập địa chỉ</label>
+      <textarea id="addrSettingInput" rows="8" placeholder="Ví dụ:&#10;123 Nguyễn Trãi, Phường Bến Thành, Quận 1, TP.HCM&#10;45 Cầu Giấy, Phường Quan Hoa, Quận Cầu Giấy, Hà Nội"></textarea>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" id="saveAddrBtn">💾 Lưu</button>
+        <span class="small" id="saveAddrStatus"></span>
+      </div>
+    </section>
+  </main>
+
+  <div role="region" aria-label="Thông báo" class="toast-region" id="toastRegion"></div>
+
+  <script>
+    const themeSel = document.getElementById('themeSelect');
+    const savedTheme = localStorage.getItem('color-scheme') || 'light dark';
+    if (themeSel) {
+      themeSel.value = savedTheme;
+      themeSel.addEventListener('change', (e) => {
+        const val = e.target.value;
+        try { localStorage.setItem('color-scheme', val); } catch {}
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.content = val;
+      });
+    }
+
+    const inp = document.getElementById('addrSettingInput');
+    const saveBtn = document.getElementById('saveAddrBtn');
+    const statusEl = document.getElementById('saveAddrStatus');
+    const countPill = document.getElementById('addrCountPill');
+
+    function updateAddrCount() {
+      const lines = (inp.value || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      countPill.textContent = `${lines.length} địa chỉ`;
+      countPill.className = 'pill ' + (lines.length ? 'ok' : '');
+    }
+
+    async function loadAddrSettings() {
+      try {
+        const localVal = localStorage.getItem('tc-address-text');
+        if (localVal) {
+          inp.value = localVal;
+          updateAddrCount();
+        }
+      } catch {}
+      try {
+        const r = await fetch('/api/app-settings');
+        if (r.status === 401) { location.href = '/login'; return; }
+        const j = await r.json();
+        if (j && j.ok) {
+          const srv = String(j.addressText || '');
+          const loc = String(inp.value || '');
+          if (srv) {
+            inp.value = srv;
+            try { localStorage.setItem('tc-address-text', srv); } catch {}
+          } else if (loc) {
+            fetch('/api/app-settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ addressText: loc }),
+            }).catch(() => {});
+          }
+          updateAddrCount();
+        }
+      } catch (e) {
+        statusEl.textContent = `Không tải được từ server: ${e.message}`;
+        statusEl.style.color = 'var(--bad)';
+      }
+    }
+
+    async function saveAddrSettings() {
+      const val = inp.value || '';
+      saveBtn.disabled = true;
+      statusEl.textContent = 'Đang lưu…';
+      statusEl.style.color = 'var(--muted)';
+      try { localStorage.setItem('tc-address-text', val); } catch {}
+      try {
+        const r = await fetch('/api/app-settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ addressText: val }),
+        });
+        if (r.status === 401) { location.href = '/login'; return; }
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.msg || `HTTP ${r.status}`);
+        updateAddrCount();
+        statusEl.textContent = '✔ Đã lưu địa chỉ thành công!';
+        statusEl.style.color = 'var(--ok)';
+      } catch (e) {
+        statusEl.textContent = `✖ Lỗi lưu địa chỉ: ${e.message}`;
+        statusEl.style.color = 'var(--bad)';
+      } finally {
+        saveBtn.disabled = false;
+      }
+    }
+
+    inp.addEventListener('input', updateAddrCount);
+    saveBtn.addEventListener('click', saveAddrSettings);
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveAddrSettings();
+      }
+    });
+    loadAddrSettings();
+  </script>
+</body>
+</html>

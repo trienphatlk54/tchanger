@@ -65,7 +65,7 @@ const REG_SAVED_FILE = process.env.REG_SAVED_FILE
   ? path.resolve(process.env.REG_SAVED_FILE)
   : (fs.existsSync('/data') ? '/data/.reg-saved.json' : path.join(__dirname, '.reg-saved.json'));
 const regActiveJobWatchers = new Set();
-let regStore = { historyBySlot: {}, selectedBySlot: {} };
+let regStore = { historyBySlot: {}, selectedBySlot: {}, settings: { addressText: '', vouchersBySlot: {} } };
 try {
   if (fs.existsSync(REG_SAVED_FILE)) {
     const raw = JSON.parse(fs.readFileSync(REG_SAVED_FILE, 'utf8'));
@@ -73,6 +73,14 @@ try {
       if (raw.historyBySlot && typeof raw.historyBySlot === 'object') {
         regStore.historyBySlot = raw.historyBySlot;
         regStore.selectedBySlot = raw.selectedBySlot || {};
+        if (raw.settings && typeof raw.settings === 'object') {
+          regStore.settings = {
+            addressText: String(raw.settings.addressText || ''),
+            vouchersBySlot: (raw.settings.vouchersBySlot && typeof raw.settings.vouchersBySlot === 'object')
+              ? raw.settings.vouchersBySlot
+              : {},
+          };
+        }
       } else {
         for (const [sk, rec] of Object.entries(raw)) {
           if (rec && rec.data) {
@@ -633,9 +641,10 @@ function sendJson(res, status, obj) {
 function serveStatic(req, res, pathname) {
   let target = pathname === '/' || pathname === '/device' ? '/index.html' : pathname;
   if (target === '/login') target = '/login.html';
+  if (target === '/settings') target = '/settings.html';
 
   if (APP_PASSWORD && !verifyAuthCookie(req)) {
-    if (target === '/index.html' || target === '/login.html') {
+    if (target === '/index.html' || target === '/login.html' || target === '/settings.html') {
       target = '/login.html';
     } else if (target !== '/app.css') {
       res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -1242,6 +1251,46 @@ const server = http.createServer(async (req, res) => {
           : (VUBEL_SHEET_URL || ''),
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
+      });
+    }
+
+    if (p === '/api/app-settings' && req.method === 'GET') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const st = regStore.settings || { addressText: '', vouchersBySlot: {} };
+      return sendJson(res, 200, {
+        ok: true,
+        addressText: String(st.addressText || ''),
+        vouchersBySlot: st.vouchersBySlot || {},
+      });
+    }
+
+    if (p === '/api/app-settings' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      if (!regStore.settings || typeof regStore.settings !== 'object') {
+        regStore.settings = { addressText: '', vouchersBySlot: {} };
+      }
+      if (!regStore.settings.vouchersBySlot || typeof regStore.settings.vouchersBySlot !== 'object') {
+        regStore.settings.vouchersBySlot = {};
+      }
+      if ('addressText' in body) {
+        regStore.settings.addressText = String(body.addressText || '').slice(0, 20000);
+      }
+      if (body.voucherSlotKey && ('voucherValue' in body)) {
+        const sk = String(body.voucherSlotKey).trim().slice(0, 32);
+        if (sk) {
+          const val = String(body.voucherValue || '').slice(0, 2000);
+          if (val) regStore.settings.vouchersBySlot[sk] = val;
+          else delete regStore.settings.vouchersBySlot[sk];
+        }
+      }
+      persistRegStore();
+      return sendJson(res, 200, {
+        ok: true,
+        addressText: regStore.settings.addressText || '',
+        vouchersBySlot: regStore.settings.vouchersBySlot || {},
       });
     }
 

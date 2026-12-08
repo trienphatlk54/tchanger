@@ -616,6 +616,16 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   white-space: nowrap;
 }
 
+.q-voucher-row input {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.q-voucher-row .btn.sm {
+  padding: 5px 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .q-box {
   padding: 8px 10px;
   border: 1px solid var(--line);
