@@ -722,6 +722,28 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   gap: 6px;
   flex-wrap: wrap;
 }
+.reg-head .pill[hidden] {
+  display: none;
+}
+.reg-proc-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.reg-proc-inline[hidden] {
+  display: none;
+}
+.reg-inline-log {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
 
 .reg-row1 {
   display: flex;

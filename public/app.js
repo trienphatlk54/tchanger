@@ -389,6 +389,10 @@ class PhoneSlot {
                   <div class="reg-head">
                     <b class="small">Tạo Account mới</b>
                     <span class="pill" id="${k}-regPill">Credits: —</span>
+                    <span class="reg-proc-inline" id="${k}-regProcWrap" hidden>
+                      <span class="pill warn nowrap">⏳ Đang xử lý tạo account</span>
+                      <span class="reg-inline-log mono small" id="${k}-regInlineLog" title=""></span>
+                    </span>
                     <span class="sp"></span>
                     <button type="button" class="btn sm ghost" id="${k}-regRefreshBtn" title="Cập nhật Credits & cổng SMS">↻</button>
                   </div>
@@ -2697,11 +2701,18 @@ function syncRegControls() {
     }
 
     const pill = s.el('regPill');
+    const procWrap = s.el('regProcWrap');
+    const inlineLog = s.el('regInlineLog');
+    const isThisActive = Boolean(active && active.slotKey === s.key);
+    if (procWrap) procWrap.hidden = !isThisActive;
+    if (inlineLog) {
+      const logTxt = isThisActive ? (active.logLine || active.step || active.status || 'Khởi tạo…') : '';
+      inlineLog.textContent = logTxt;
+      inlineLog.title = logTxt;
+    }
     if (pill) {
-      if (active && active.slotKey === s.key) {
-        pill.textContent = `⏳ ${active.step || active.status || 'Đang chạy…'}`;
-        pill.className = 'pill warn';
-      } else if (info && info.ok) {
+      pill.hidden = isThisActive;
+      if (!isThisActive && info && info.ok) {
         const linkUrl = info.sheetUrl || (info.sheetId ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(info.sheetId)}/edit` : '');
         const sheetHtml = info.sheetConnected
           ? (linkUrl
@@ -2710,7 +2721,7 @@ function syncRegControls() {
           : '';
         pill.innerHTML = `Credits: ${esc(info.credits)} · Hôm nay: ${esc(info.regToday)}${sheetHtml}`;
         pill.className = 'pill ' + (info.credits > 0 ? 'ok' : 'bad');
-      } else {
+      } else if (!isThisActive) {
         pill.textContent = 'Credits: —';
         pill.className = 'pill';
       }
@@ -3456,7 +3467,14 @@ async function startRegAcc(slot) {
   const platform = slot.el('regPlatform')?.value || 'web';
   const allowBackSo = Boolean(slot.el('regBackSo')?.checked);
 
-  appState.regActive = { slotKey: slot.key, slotLabel: slot.label, jobId: null, status: 'starting', step: 'Khởi tạo…' };
+  appState.regActive = {
+    slotKey: slot.key,
+    slotLabel: slot.label,
+    jobId: null,
+    status: 'starting',
+    step: 'Khởi tạo…',
+    logLine: `Tạo Account mới (${provider} · ${platform})…`,
+  };
   slot.regState = {
     ...(slot.regState || {}),
     pending: true,
@@ -3467,7 +3485,6 @@ async function startRegAcc(slot) {
   };
   syncRegControls();
   renderRegResult(slot);
-  slot.logln(`Tạo Account mới (${provider} · ${platform})…`);
 
   try {
     const res = await post('/api/reg-acc/start', {
@@ -3476,17 +3493,17 @@ async function startRegAcc(slot) {
 
     if (res.pending && res.jobId) {
       appState.regActive.jobId = res.jobId;
+      if (res.step || res.message) appState.regActive.logLine = res.step || res.message;
       slot.regState.jobId = res.jobId;
+      syncRegControls();
       renderRegResult(slot);
       await pollRegStatus(slot, res.jobId);
       return;
     }
 
     upsertRegHistoryItem(slot, res.data, res.sheet, res.item);
-    slot.logln(`✔ Đã tạo acc: ${res.data?.phone || res.data?.username || 'OK'}`, 'ok');
     if (res.sheet && res.sheet.saved === false) {
       const shErr = res.sheet.error || 'Chưa có quyền ghi Sheet (Editor)';
-      slot.logln(`⚠ Chưa lưu được vào Google Sheet: ${shErr}`, 'bad');
       toast(`[${slot.label}] Đã tạo acc, nhưng Google Sheet chưa lưu được (${shErr})`, true);
     } else {
       toast(`[${slot.label}] Tạo Account thành công!`);
@@ -3494,7 +3511,6 @@ async function startRegAcc(slot) {
   } catch (e) {
     slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: e.message };
     renderRegResult(slot);
-    slot.logln(`✖ Tạo Account lỗi: ${e.message}`, 'bad');
     toast(`[${slot.label}] ${e.message}`, true);
   } finally {
     appState.regActive = null;
@@ -3512,14 +3528,16 @@ async function pollRegStatus(slot, jobId) {
     } catch (e) {
       slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: e.message };
       renderRegResult(slot);
-      slot.logln(`✖ Tạo Account lỗi: ${e.message}`, 'bad');
       toast(`[${slot.label}] ${e.message}`, true);
       return;
     }
 
     if (j.pending) {
-      const stepTxt = j.step || j.message || j.status || 'Đang xử lý…';
-      if (appState.regActive) appState.regActive.step = stepTxt;
+      const stepTxt = j.message || j.step || j.status || 'Đang xử lý…';
+      if (appState.regActive) {
+        appState.regActive.step = stepTxt;
+        appState.regActive.logLine = stepTxt;
+      }
       slot.regState = { ...(slot.regState || {}), pending: true, jobId, status: j.status, step: stepTxt };
       syncRegControls();
       renderRegResult(slot);
@@ -3528,10 +3546,8 @@ async function pollRegStatus(slot, jobId) {
 
     if (j.ok && j.data) {
       upsertRegHistoryItem(slot, j.data, j.sheet, j.item);
-      slot.logln(`✔ Đã tạo acc: ${j.data.phone || j.data.username || 'OK'}`, 'ok');
       if (j.sheet && j.sheet.saved === false) {
         const shErr = j.sheet.error || 'Chưa có quyền ghi Sheet (Editor)';
-        slot.logln(`⚠ Chưa lưu được vào Google Sheet: ${shErr}`, 'bad');
         toast(`[${slot.label}] Đã tạo acc, nhưng Google Sheet chưa lưu được (${shErr})`, true);
       } else {
         toast(`[${slot.label}] Tạo Account thành công!`);
@@ -3542,7 +3558,6 @@ async function pollRegStatus(slot, jobId) {
     const errMsg = j.msg || j.error || 'Tạo account thất bại';
     slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: errMsg };
     renderRegResult(slot);
-    slot.logln(`✖ Tạo Account lỗi: ${errMsg}`, 'bad');
     toast(`[${slot.label}] ${errMsg}`, true);
     return;
   }
