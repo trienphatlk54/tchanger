@@ -115,6 +115,22 @@ function resolveRegApiTime(j = {}, data = {}, serverDate = '') {
   return new Date().toISOString();
 }
 
+function sanitizeDeviceInfo(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const model = String(raw.model || '').trim().slice(0, 80);
+  const serial = String(raw.serial || '').trim().slice(0, 80);
+  const label = String(raw.label || '').trim().slice(0, 40);
+  const deviceId = Number(raw.deviceId || 0) || 0;
+  if (!model && !serial && !deviceId) return null;
+  return {
+    deviceId: deviceId || undefined,
+    label: label || undefined,
+    model: model || undefined,
+    serial: serial || undefined,
+    sentAt: Number(raw.sentAt) || Date.now(),
+  };
+}
+
 function addRegHistoryItem(slotKey, data, sheet = null, jobId = '', apiMeta = {}) {
   if (!slotKey || !data) return null;
   const apiTime = resolveRegApiTime(apiMeta.j, data, apiMeta.serverDate);
@@ -193,6 +209,7 @@ function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) 
             sheet: rawIt.sheet || null,
             sentUser: Boolean(rawIt.sentUser),
             sentPass: Boolean(rawIt.sentPass),
+            deviceInfo: sanitizeDeviceInfo(rawIt.deviceInfo),
           };
           byId.set(clean.id, clean);
           byFp.set(fp(clean), clean);
@@ -202,12 +219,14 @@ function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) 
           const curUpd = Number(existing.updatedAt) || 0;
           const prevSpc = existing.data?.spc_st || '';
           const inSpc = rawIt.data?.spc_st || '';
-          if (inUpd > curUpd || (!prevSpc && inSpc) || (rawIt.sentUser && !existing.sentUser) || (rawIt.sentPass && !existing.sentPass)) {
+          const inDev = sanitizeDeviceInfo(rawIt.deviceInfo);
+          if (inUpd > curUpd || (!prevSpc && inSpc) || (rawIt.sentUser && !existing.sentUser) || (rawIt.sentPass && !existing.sentPass) || (inDev && !existing.deviceInfo)) {
             existing.data = inUpd >= curUpd
               ? { ...(existing.data || {}), ...rawIt.data }
               : { ...rawIt.data, ...(existing.data || {}) };
             existing.sentUser = Boolean(existing.sentUser || rawIt.sentUser);
             existing.sentPass = Boolean(existing.sentPass || rawIt.sentPass);
+            if (inDev && (!existing.deviceInfo || inUpd >= curUpd)) existing.deviceInfo = inDev;
             existing.updatedAt = Math.max(curUpd, inUpd, Date.now());
             changed = true;
           }
@@ -1272,7 +1291,7 @@ const server = http.createServer(async (req, res) => {
       const slotKey = String(body.slotKey || '').trim();
       const id = String(body.id || '').trim();
       const field = String(body.field || '').trim();
-      if (!slotKey || !id || !['username', 'password'].includes(field)) {
+      if (!slotKey || !id || !['username', 'password', 'phone', 'spc_st', 'other'].includes(field)) {
         return sendJson(res, 400, { ok: false, msg: 'Tham số không hợp lệ' });
       }
       const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
@@ -1280,6 +1299,8 @@ const server = http.createServer(async (req, res) => {
       if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
       if (field === 'username') found.sentUser = true;
       if (field === 'password') found.sentPass = true;
+      const devInfo = sanitizeDeviceInfo(body.deviceInfo);
+      if (devInfo) found.deviceInfo = devInfo;
       found.updatedAt = Date.now();
       persistRegStore();
       return sendJson(res, 200, { ok: true, item: found });

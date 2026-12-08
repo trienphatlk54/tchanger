@@ -527,6 +527,9 @@ class PhoneSlot {
       }
       if (tab.id === `${k}-tab-home`) {
         this.renderOverviewBkList();
+      } else if (tab.id === `${k}-tab-bk`) {
+        const curRow = this.el('bklist')?.querySelector('tr.bk-row-current');
+        if (curRow) requestAnimationFrame(() => curRow.scrollIntoView({ block: 'center', inline: 'nearest' }));
       }
     };
 
@@ -542,6 +545,9 @@ class PhoneSlot {
       if (!next) return;
       this.deviceId = next;
       this._autoRecoveredDevice = false;
+      this._autoScrolledOverviewKey = '';
+      this._autoOpenedBkCurKey = '';
+      this._overviewUserScrolled = false;
       this.BK = {};
       this.ALL_BK_LIST = [];
       this.ALL_BK_AT = 0;
@@ -1337,6 +1343,23 @@ class PhoneSlot {
       this.fetchAllBackups().then((all) => {
         if (this.deviceId === targetDevice && Array.isArray(all) && all.length) {
           this.renderOverviewBkList(all);
+          if (!this.BKQ && this.D?.currentSerial) {
+            const curKey = `${this.deviceId}:${String(this.D.currentSerial).trim().toLowerCase()}`;
+            if (this._autoOpenedBkCurKey !== curKey) {
+              this._autoOpenedBkCurKey = curKey;
+              const idx = all.findIndex((b) => this.isBackupOnMachine(b));
+              if (idx >= 0) {
+                const pageSize = Math.max(1, Number(this.BKSIZE) || 5);
+                const estPage = Math.floor(idx / pageSize) + 1;
+                if (estPage !== this.BKPAGE) {
+                  this.loadBackups(estPage).then(() => {
+                    const row = this.el('bklist')?.querySelector('tr.bk-row-current');
+                    if (row && !this.el('panel-bk')?.hidden) row.scrollIntoView({ block: 'center', inline: 'nearest' });
+                  }).catch(() => {});
+                }
+              }
+            }
+          }
         }
       }).catch(() => {});
     }
@@ -1345,6 +1368,15 @@ class PhoneSlot {
   renderOverviewBkList(fallbackItems = []) {
     const tbody = this.el('qBkList');
     if (!tbody) return;
+    const wrap = tbody.closest('.q-bk-wrap');
+    if (wrap && !wrap.dataset.userScrollBound) {
+      wrap.dataset.userScrollBound = '1';
+      const markManual = () => { this._overviewUserScrolled = true; };
+      wrap.addEventListener('wheel', markManual, { passive: true });
+      wrap.addEventListener('touchstart', markManual, { passive: true });
+      wrap.addEventListener('pointerdown', markManual, { passive: true });
+    }
+    const prevScrollTop = wrap?.scrollTop || 0;
     const list = this.ALL_BK_LIST.length ? this.ALL_BK_LIST : fallbackItems;
     tbody.innerHTML = list.length
       ? list.map((b) => this.renderBackupRowHtml(b, this.isBackupOnMachine(b))).join('')
@@ -1352,7 +1384,16 @@ class PhoneSlot {
     for (const node of tbody.querySelectorAll('[data-act]')) {
       node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
     }
-    fitRowsScrollWrap(tbody.closest('.q-bk-wrap'), tbody, null, 2);
+    const curRow = tbody.querySelector('tr.bk-row-current');
+    const anchorRow = (!this._overviewUserScrolled && curRow) ? curRow : null;
+    fitRowsScrollWrap(wrap, tbody, null, 2, anchorRow, () => {
+      if (!wrap) return;
+      if (anchorRow) {
+        wrap.scrollTop = Math.max(0, anchorRow.offsetTop);
+      } else if (this._overviewUserScrolled && prevScrollTop > 0) {
+        wrap.scrollTop = prevScrollTop;
+      }
+    });
   }
 
   highlightCurrentRowInTable(target = 'bk') {
@@ -1363,9 +1404,12 @@ class PhoneSlot {
     for (const old of tbody.querySelectorAll('tr.bk-row-hit')) old.classList.remove('bk-row-hit');
     row.classList.add('bk-row-hit');
     if (target === 'q') {
+      this._overviewUserScrolled = false;
       const wrap = tbody.closest('.q-bk-wrap');
-      if (wrap) wrap.scrollTo({ top: Math.max(0, row.offsetTop), behavior: 'smooth' });
-      else row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      fitRowsScrollWrap(wrap, tbody, null, 2, row, () => {
+        if (wrap) wrap.scrollTo({ top: Math.max(0, row.offsetTop), behavior: 'smooth' });
+      });
+      if (!wrap) row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
     } else {
       row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     }
@@ -2059,20 +2103,29 @@ async function boot() {
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
 }
 
-function fitRowsScrollWrap(wrap, tbody, thead = null, maxRows = 3) {
+function fitRowsScrollWrap(wrap, tbody, thead = null, maxRows = 3, startRow = null, afterFit = null) {
   if (!wrap || !tbody) return;
-  requestAnimationFrame(() => {
+  const apply = () => {
     const rows = Array.from(tbody.querySelectorAll('tr')).filter((r) => !r.querySelector('td[colspan]'));
     if (rows.length <= maxRows) {
       wrap.style.maxBlockSize = '';
+      if (afterFit) afterFit();
       return;
     }
+    let startIdx = startRow ? rows.indexOf(startRow) : 0;
+    if (startIdx < 0) startIdx = 0;
+    if (startIdx > rows.length - maxRows) startIdx = Math.max(0, rows.length - maxRows);
     const cs = getComputedStyle(wrap);
     const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
       + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
     const headH = thead ? thead.getBoundingClientRect().height : 0;
-    const rowsH = rows.slice(0, maxRows).reduce((sum, r) => sum + r.getBoundingClientRect().height, 0);
+    const rowsH = rows.slice(startIdx, startIdx + maxRows).reduce((sum, r) => sum + r.getBoundingClientRect().height, 0);
     if (rowsH > 0) wrap.style.maxBlockSize = `${Math.ceil(headH + rowsH + pad)}px`;
+    if (afterFit) afterFit();
+  };
+  requestAnimationFrame(() => {
+    apply();
+    requestAnimationFrame(() => apply());
   });
 }
 
@@ -2082,7 +2135,11 @@ window.addEventListener('resize', () => {
   _refitTimer = setTimeout(() => {
     for (const s of appState.slots.values()) {
       const qTbody = s.el('qBkList');
-      fitRowsScrollWrap(qTbody?.closest('.q-bk-wrap'), qTbody, null, 2);
+      const wrap = qTbody?.closest('.q-bk-wrap');
+      const curRow = !s._overviewUserScrolled ? qTbody?.querySelector('tr.bk-row-current') : null;
+      fitRowsScrollWrap(wrap, qTbody, null, 2, curRow, () => {
+        if (wrap && curRow) wrap.scrollTop = Math.max(0, curRow.offsetTop);
+      });
       const hBox = s.el('regHistBox');
       fitRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'), 5);
     }
@@ -2211,6 +2268,7 @@ function mergeServerAndLocalRegHistory(localList = [], serverList = []) {
         data: { ...(older.data || {}), ...(newer.data || {}) },
         sentUser: Boolean(prev.sentUser || it.sentUser),
         sentPass: Boolean(prev.sentPass || it.sentPass),
+        deviceInfo: newer.deviceInfo || older.deviceInfo || null,
       });
     }
   }
@@ -2304,16 +2362,32 @@ function copyRegVal(label, val) {
   );
 }
 
-function markRegFieldSent(slot, itemId, field) {
-  if (!itemId || !['username', 'password'].includes(field)) return;
-  const item = slot.regHistory.find((x) => x.id === itemId);
+function markRegFieldSent(slot, itemId, field = 'other') {
+  const targetId = itemId || slot.regState?.itemId || slot.regSelectedId || '';
+  if (!targetId) return;
+  const item = slot.regHistory.find((x) => x.id === targetId);
   if (!item) return;
   if (field === 'username') item.sentUser = true;
   if (field === 'password') item.sentPass = true;
+  const devInfo = {
+    deviceId: slot.D?.deviceId || slot.deviceId || '',
+    label: slot.label || '',
+    model: slot.D?.model || '',
+    serial: slot.D?.currentSerial || '',
+    sentAt: Date.now(),
+  };
+  if (devInfo.model || devInfo.serial || devInfo.deviceId) {
+    item.deviceInfo = devInfo;
+  }
   item.updatedAt = Date.now();
   saveSlotRegStoreLocal(slot);
   renderRegHistory(slot);
-  post('/api/reg-acc/mark-sent', { slotKey: slot.key, id: itemId, field }).catch(() => {});
+  post('/api/reg-acc/mark-sent', {
+    slotKey: slot.key,
+    id: targetId,
+    field: field || 'other',
+    deviceInfo: item.deviceInfo || null,
+  }).catch(() => {});
 }
 
 function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
@@ -2321,9 +2395,7 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
   if (!slot.P) { toast(`[${slot.label}] Màn hình chưa kết nối`, true); return; }
   slot.P.pasteText(val);
   toast(`[${slot.label}] Đã gửi ${label} vào máy`);
-  if (fieldKey === 'username' || fieldKey === 'password') {
-    markRegFieldSent(slot, itemId, fieldKey);
-  }
+  markRegFieldSent(slot, itemId, fieldKey || 'other');
 }
 
 function regApiCreatedAt(src, data = null) {
@@ -2509,6 +2581,9 @@ function renderRegHistory(slot) {
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
               <td class="nowrap">
                 <div class="mono"><b>${esc(d.phone || d.username || '—')}</b></div>
+                ${it.deviceInfo && (it.deviceInfo.model || it.deviceInfo.serial)
+                  ? `<div class="small mute" title="${esc(it.deviceInfo.label || '')}">${esc([it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · '))}</div>`
+                  : ''}
               </td>
               <td class="mono small">
                 <div>${esc(d.username || '—')} ${it.sentUser ? '✓' : ''}</div>
@@ -2588,7 +2663,7 @@ function bindSpcStModalEvents() {
     const slot = appState.slots.get(appState.spcStModalSlotKey);
     const val = $('spcStText')?.value || '';
     if (!slot || !val) { toast('Chưa có SPC_ST để gửi', true); return; }
-    sendRegValToPhone(slot, 'SPC_ST', val);
+    sendRegValToPhone(slot, 'SPC_ST', val, 'spc_st', slot.regState?.itemId || slot.regSelectedId || '');
   });
   $('spcStRefetchBtn')?.addEventListener('click', () => {
     const slot = appState.slots.get(appState.spcStModalSlotKey);
