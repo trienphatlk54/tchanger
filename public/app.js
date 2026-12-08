@@ -132,14 +132,24 @@ function toast(msg, isBad = false) {
 // ---------- API & Auth ----------
 async function api(url, opt = {}) {
   const res = await fetch(url, opt);
-  if (res.status === 401 && url !== '/api/local-auth/login') {
-    appState.authenticated = false;
-    location.href = '/';
-    throw new Error('auth');
-  }
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch {}
+  if (res.status === 401 && url !== '/api/local-auth/login') {
+    const isLocalAuth = Boolean(json?.localAuth || (json && json.msg === 'Unauthorized'));
+    if (isLocalAuth) {
+      appState.authenticated = false;
+      const modal = $('authModal');
+      if (modal) {
+        if (!modal.open) modal.showModal();
+        toast('Phiên đăng nhập đã hết hạn — vui lòng đăng nhập lại', true);
+      } else {
+        location.href = '/';
+      }
+      throw new Error('auth');
+    }
+    throw new Error(json?.msg || json?.error || 'HTTP 401');
+  }
   if (!res.ok) throw new Error(json?.msg || json?.error || `HTTP ${res.status}`);
   if (json && json.ok === false && json.msg) throw new Error(json.msg);
   return json ?? text;
@@ -2178,6 +2188,11 @@ async function boot() {
   }
   if (nodeList[0]) setFocusedSlot(nodeList[0].key);
 
+  const localActiveJob = loadLocalActiveRegJob();
+  if (localActiveJob && localActiveJob.jobId && appState.slots.has(localActiveJob.slotKey)) {
+    resumePendingRegAcc(appState.slots.get(localActiveJob.slotKey), localActiveJob);
+  }
+
   bindSpcStModalEvents();
   loadAppSettings();
   loadRotProxies();
@@ -2811,6 +2826,19 @@ function applyServerRegHistoryPayload(j) {
       renderRegResult(s);
       renderRegHistory(s);
     }
+  }
+
+  if (j.activeJob && j.activeJob.jobId && j.activeJob.slotKey) {
+    const activeSlot = appState.slots.get(j.activeJob.slotKey);
+    if (activeSlot && !appState.regActive) {
+      resumePendingRegAcc(activeSlot, j.activeJob);
+    } else if (appState.regActive && appState.regActive.jobId === j.activeJob.jobId) {
+      if (j.activeJob.step) appState.regActive.step = j.activeJob.step;
+      if (j.activeJob.logLine) appState.regActive.logLine = j.activeJob.logLine;
+      syncRegControls();
+    }
+  } else if ('activeJob' in j && !j.activeJob && !appState.regActive) {
+    clearLocalActiveRegJob();
   }
 
   if (hasUnsyncedLocal && Object.keys(needPushHistory).length) {
@@ -3581,6 +3609,87 @@ async function toggleRegAutoApprove(slot) {
   runLoop();
 }
 
+const REG_ACTIVE_STORAGE_KEY = 'tc-reg-active-job';
+
+function saveLocalActiveRegJob(job) {
+  if (!job || !job.slotKey) return;
+  try {
+    localStorage.setItem(REG_ACTIVE_STORAGE_KEY, JSON.stringify({
+      slotKey: job.slotKey,
+      slotLabel: job.slotLabel || '',
+      jobId: job.jobId || '',
+      provider: job.provider || '',
+      platform: job.platform || '',
+      status: job.status || 'pending',
+      step: job.step || '',
+      logLine: job.logLine || '',
+      startedAt: Number(job.startedAt) || Date.now(),
+    }));
+  } catch {}
+}
+
+function loadLocalActiveRegJob() {
+  try {
+    const raw = localStorage.getItem(REG_ACTIVE_STORAGE_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw);
+    if (!j || !j.slotKey || !j.jobId) return null;
+    if (Date.now() - (Number(j.startedAt) || 0) > 10 * 60 * 1000) {
+      localStorage.removeItem(REG_ACTIVE_STORAGE_KEY);
+      return null;
+    }
+    return j;
+  } catch {
+    return null;
+  }
+}
+
+function clearLocalActiveRegJob() {
+  try { localStorage.removeItem(REG_ACTIVE_STORAGE_KEY); } catch {}
+}
+
+function resumePendingRegAcc(slot, job) {
+  if (!slot || !job?.jobId) return;
+  if (appState.regActive?.jobId === job.jobId) return;
+  if (appState.regActive) return;
+
+  appState.regActive = {
+    slotKey: slot.key,
+    slotLabel: slot.label,
+    jobId: job.jobId,
+    provider: job.provider || '',
+    platform: job.platform || 'mobile',
+    status: job.status || 'pending',
+    step: job.step || 'Đang xử lý…',
+    logLine: job.logLine || job.step || 'Đang khôi phục tiến trình tạo account…',
+    startedAt: Number(job.startedAt) || Date.now(),
+  };
+  saveLocalActiveRegJob(appState.regActive);
+  slot.regState = {
+    ...(slot.regState || {}),
+    pending: true,
+    jobId: job.jobId,
+    status: appState.regActive.status,
+    step: appState.regActive.step,
+    errorMsg: '',
+  };
+  syncRegControls();
+  renderRegResult(slot);
+
+  (async () => {
+    try {
+      await pollRegStatus(slot, job.jobId, true);
+    } finally {
+      clearLocalActiveRegJob();
+      appState.regActive = null;
+      if (slot.regState) slot.regState.pending = false;
+      syncRegControls();
+      renderRegResult(slot);
+      loadRegAccount();
+    }
+  })();
+}
+
 async function startRegAcc(slot) {
   if (appState.regActive) {
     toast('Đang có phiên tạo account khác đang chạy — vui lòng chờ xong', true);
@@ -3594,9 +3703,12 @@ async function startRegAcc(slot) {
     slotKey: slot.key,
     slotLabel: slot.label,
     jobId: null,
+    provider,
+    platform,
     status: 'starting',
     step: 'Khởi tạo…',
     logLine: `Tạo Account mới (${provider} · ${platform})…`,
+    startedAt: Date.now(),
   };
   slot.regState = {
     ...(slot.regState || {}),
@@ -3617,10 +3729,11 @@ async function startRegAcc(slot) {
     if (res.pending && res.jobId) {
       appState.regActive.jobId = res.jobId;
       if (res.step || res.message) appState.regActive.logLine = res.step || res.message;
+      saveLocalActiveRegJob(appState.regActive);
       slot.regState.jobId = res.jobId;
       syncRegControls();
       renderRegResult(slot);
-      await pollRegStatus(slot, res.jobId);
+      await pollRegStatus(slot, res.jobId, false);
       return;
     }
 
@@ -3636,15 +3749,20 @@ async function startRegAcc(slot) {
     renderRegResult(slot);
     toast(`[${slot.label}] ${e.message}`, true);
   } finally {
+    clearLocalActiveRegJob();
     appState.regActive = null;
+    if (slot.regState) slot.regState.pending = false;
     syncRegControls();
+    renderRegResult(slot);
     loadRegAccount();
   }
 }
 
-async function pollRegStatus(slot, jobId) {
+async function pollRegStatus(slot, jobId, immediateFirst = false) {
   for (let i = 0; i < 90; i++) {
-    await new Promise((r) => setTimeout(r, 2200));
+    if (!immediateFirst || i > 0) {
+      await new Promise((r) => setTimeout(r, 2200));
+    }
     let j;
     try {
       j = await api(`/api/reg-acc/status?jobId=${encodeURIComponent(jobId)}&slotKey=${encodeURIComponent(slot.key)}`);
@@ -3660,6 +3778,7 @@ async function pollRegStatus(slot, jobId) {
       if (appState.regActive) {
         appState.regActive.step = stepTxt;
         appState.regActive.logLine = stepTxt;
+        saveLocalActiveRegJob(appState.regActive);
       }
       slot.regState = { ...(slot.regState || {}), pending: true, jobId, status: j.status, step: stepTxt };
       syncRegControls();

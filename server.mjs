@@ -48,7 +48,10 @@ const TRUST_PROXY =
   isCloudOrContainer;
 const APP_USER = process.env.APP_USER || '';
 const APP_PASSWORD = process.env.APP_PASSWORD || '';
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const _derivedSecretSeed = [APP_USER, APP_PASSWORD, process.env.VUBEL_API_KEY || '', process.env.PANDA_API_TOKEN || ''].filter(Boolean).join('|');
+const SESSION_SECRET = process.env.SESSION_SECRET || (_derivedSecretSeed
+  ? crypto.createHmac('sha256', 'trienchanger-session-v1').update(_derivedSecretSeed).digest('hex')
+  : crypto.randomBytes(32).toString('hex'));
 const PANDA_API_BASE = (process.env.PANDA_API_BASE || 'https://api.homeproxy.vn').replace(/\/+$/, '');
 const PANDA_API_TOKEN = process.env.PANDA_API_TOKEN || '';
 const PANDA_MERCHANT_ID = process.env.PANDA_MERCHANT_ID || '';
@@ -65,7 +68,7 @@ const REG_SAVED_FILE = process.env.REG_SAVED_FILE
   ? path.resolve(process.env.REG_SAVED_FILE)
   : (fs.existsSync('/data') ? '/data/.reg-saved.json' : path.join(__dirname, '.reg-saved.json'));
 const regActiveJobWatchers = new Set();
-let regStore = { historyBySlot: {}, selectedBySlot: {}, settings: { addressText: '', vouchersBySlot: {} } };
+let regStore = { historyBySlot: {}, selectedBySlot: {}, settings: { addressText: '', vouchersBySlot: {} }, activeJob: null };
 try {
   if (fs.existsSync(REG_SAVED_FILE)) {
     const raw = JSON.parse(fs.readFileSync(REG_SAVED_FILE, 'utf8'));
@@ -73,6 +76,10 @@ try {
       if (raw.historyBySlot && typeof raw.historyBySlot === 'object') {
         regStore.historyBySlot = raw.historyBySlot;
         regStore.selectedBySlot = raw.selectedBySlot || {};
+        if (raw.activeJob && typeof raw.activeJob === 'object' && raw.activeJob.jobId && raw.activeJob.slotKey) {
+          const age = Date.now() - (Number(raw.activeJob.startedAt) || 0);
+          if (age < 10 * 60 * 1000) regStore.activeJob = raw.activeJob;
+        }
         if (raw.settings && typeof raw.settings === 'object') {
           regStore.settings = {
             addressText: String(raw.settings.addressText || ''),
@@ -261,6 +268,68 @@ function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) 
   if (changed) persistRegStore();
 }
 
+function upstreamErrStatus(code) {
+  const n = Number(code) || 502;
+  return (n === 401 || n === 403 || n < 400) ? 502 : n;
+}
+
+function setActiveRegJob(info) {
+  if (!info || !info.jobId || !info.slotKey) return null;
+  regStore.activeJob = {
+    slotKey: String(info.slotKey),
+    jobId: String(info.jobId),
+    provider: String(info.provider || ''),
+    platform: String(info.platform || 'mobile'),
+    status: String(info.status || 'pending'),
+    step: String(info.step || ''),
+    logLine: String(info.logLine || ''),
+    startedAt: Number(info.startedAt) || Date.now(),
+  };
+  persistRegStore();
+  return regStore.activeJob;
+}
+
+function clearActiveRegJob(jobId = '') {
+  if (!regStore.activeJob) return;
+  if (jobId && regStore.activeJob.jobId !== jobId) return;
+  regStore.activeJob = null;
+  persistRegStore();
+}
+
+async function getLiveActiveRegJob() {
+  const cur = regStore.activeJob;
+  if (!cur || !cur.jobId || !cur.slotKey) return null;
+  if (Date.now() - (Number(cur.startedAt) || 0) > 10 * 60 * 1000) {
+    clearActiveRegJob(cur.jobId);
+    return null;
+  }
+  if (!regActiveJobWatchers.has(cur.jobId)) {
+    try {
+      const up = await vubelFetch(`/shopee/reg/status?jobId=${encodeURIComponent(cur.jobId)}`, 'GET');
+      const j = up.json || {};
+      if (!up.ok && !j.pending) {
+        clearActiveRegJob(cur.jobId);
+        return null;
+      }
+      if (!j.pending) {
+        if (j.ok && j.data) {
+          addRegHistoryItem(cur.slotKey, j.data, j.sheet || null, cur.jobId, { j, serverDate: up.serverDate });
+        }
+        clearActiveRegJob(cur.jobId);
+        return null;
+      }
+      cur.status = j.status || cur.status;
+      cur.step = j.step || cur.step;
+      const msg = maskBrandText(j.message || j.step || j.status || '');
+      if (msg) cur.logLine = msg;
+      watchPendingRegJob(cur.jobId, cur.slotKey);
+    } catch {
+      watchPendingRegJob(cur.jobId, cur.slotKey);
+    }
+  }
+  return regStore.activeJob;
+}
+
 function watchPendingRegJob(jobId, slotKey) {
   if (!jobId || !slotKey || regActiveJobWatchers.has(jobId)) return;
   regActiveJobWatchers.add(jobId);
@@ -270,16 +339,30 @@ function watchPendingRegJob(jobId, slotKey) {
         await new Promise((r) => setTimeout(r, 2500));
         const up = await vubelFetch(`/shopee/reg/status?jobId=${encodeURIComponent(jobId)}`, 'GET');
         const j = up.json || {};
+        if (!up.ok && !j.pending) {
+          clearActiveRegJob(jobId);
+          break;
+        }
         if (!j.pending) {
           if (j.ok && j.data) {
             addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId, { j, serverDate: up.serverDate });
           }
+          clearActiveRegJob(jobId);
           break;
+        }
+        if (regStore.activeJob?.jobId === jobId) {
+          regStore.activeJob.status = j.status || regStore.activeJob.status;
+          regStore.activeJob.step = j.step || regStore.activeJob.step;
+          const msg = maskBrandText(j.message || j.step || j.status || '');
+          if (msg) regStore.activeJob.logLine = msg;
         }
       }
     } catch {}
     finally {
       regActiveJobWatchers.delete(jobId);
+      if (regStore.activeJob?.jobId === jobId && Date.now() - (Number(regStore.activeJob.startedAt) || 0) > 10 * 60 * 1000) {
+        clearActiveRegJob(jobId);
+      }
     }
   })();
 }
@@ -1205,7 +1288,7 @@ const server = http.createServer(async (req, res) => {
       const q = '?sort=[{"orderBy":"createdAt","order":"desc"}]&filters={"proxy":{"ipaddress":{"categorytype":{"id":2}}}}';
       const up = await pandaFetch(`/api/v1/users/proxies${q}`);
       if (!up.ok || !up.json) {
-        return sendJson(res, up.status || 502, { ok: false, msg: up.json?.message || 'Không lấy được danh sách proxy xoay' });
+        return sendJson(res, upstreamErrStatus(up.status), { ok: false, msg: up.json?.message || 'Không lấy được danh sách proxy xoay' });
       }
       const items = Array.isArray(up.json.data) ? up.json.data.map(normalizeRotProxy) : [];
       return sendJson(res, 200, { ok: true, items, total: up.json.total ?? items.length });
@@ -1252,7 +1335,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      return sendJson(res, up.ok ? 200 : (up.status || 502), {
+      return sendJson(res, up.ok ? 200 : upstreamErrStatus(up.status), {
         ok: false,
         status: data.status || 'error',
         msg: data.message || data.errors?.msg || `Xoay proxy thất bại (${up.status})`,
@@ -1264,11 +1347,12 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch('/account', 'GET');
       const d = up.json?.data || {};
       if (!up.ok || !up.json?.ok) {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           msg: maskBrandText(up.json?.message || up.json?.error || `Không lấy được thông tin tài khoản tạo acc (${up.status})`),
         });
       }
+      const liveActiveJob = await getLiveActiveRegJob();
       const smsObj = d.sms || {};
       const smsConfigured = [];
       for (const [k, v] of Object.entries(smsObj)) {
@@ -1295,6 +1379,7 @@ const server = http.createServer(async (req, res) => {
           : (VUBEL_SHEET_URL || ''),
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
+        activeJob: liveActiveJob,
       });
     }
 
@@ -1340,10 +1425,12 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/reg-acc/history' && req.method === 'GET') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const liveActiveJob = await getLiveActiveRegJob();
       return sendJson(res, 200, {
         ok: true,
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
+        activeJob: liveActiveJob,
       });
     }
 
@@ -1413,7 +1500,7 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch('/account/sheet', 'POST', payload);
       const j = up.json || {};
       if (!up.ok || j.ok === false) {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           msg: maskBrandText(j.message || j.msg || j.error || `Không liên kết được Google Sheet (${up.status})`),
         });
@@ -1458,7 +1545,7 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch('/shopee/reg', 'POST', payload);
       const j = up.json || {};
       if (!up.ok || j.ok === false) {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           error: j.error || '',
           msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
@@ -1466,8 +1553,19 @@ const server = http.createServer(async (req, res) => {
       }
       let savedItem = null;
       if (j.pending && j.jobId && slotKey) {
+        setActiveRegJob({
+          slotKey,
+          jobId: j.jobId,
+          provider,
+          platform: payload.platform,
+          status: j.status || 'pending',
+          step: j.step || '',
+          logLine: maskBrandText(j.message || j.step || `Tạo Account mới (${provider} · ${payload.platform})…`),
+          startedAt: Date.now(),
+        });
         watchPendingRegJob(j.jobId, slotKey);
       } else if (!j.pending && j.data && slotKey) {
+        clearActiveRegJob(j.jobId || '');
         savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
       }
       return sendJson(res, 200, {
@@ -1492,7 +1590,8 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch(`/shopee/reg/status?jobId=${encodeURIComponent(jobId)}`, 'GET');
       const j = up.json || {};
       if (!up.ok && !j.pending) {
-        return sendJson(res, up.status || 502, {
+        clearActiveRegJob(jobId);
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           pending: false,
           error: j.error || '',
@@ -1500,8 +1599,17 @@ const server = http.createServer(async (req, res) => {
         });
       }
       let savedItem = null;
-      if (!j.pending && j.ok && j.data && slotKey) {
-        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId, { j, serverDate: up.serverDate });
+      if (j.pending && regStore.activeJob?.jobId === jobId) {
+        regStore.activeJob.status = j.status || regStore.activeJob.status;
+        regStore.activeJob.step = j.step || regStore.activeJob.step;
+        const msg = maskBrandText(j.message || j.step || j.status || '');
+        if (msg) regStore.activeJob.logLine = msg;
+      }
+      if (!j.pending) {
+        clearActiveRegJob(jobId);
+        if (j.ok && j.data && slotKey) {
+          savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId, { j, serverDate: up.serverDate });
+        }
       }
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
@@ -1545,7 +1653,7 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch('/shopee/login', 'POST', payload);
       const j = up.json || {};
       if (!up.ok || (j.ok === false && !j.need_verify)) {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           error: j.error || '',
           msg: maskBrandText(j.message || j.msg || j.error || `Đăng nhập lấy SPC_ST thất bại (${up.status})`),
@@ -1618,7 +1726,7 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch('/shopee/login/select', 'POST', payload);
       const j = up.json || {};
       if (!up.ok || j.ok === false) {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           msg: maskBrandText(j.message || j.msg || j.error || `Không kích hoạt được xác minh (${up.status})`),
         });
@@ -1639,7 +1747,7 @@ const server = http.createServer(async (req, res) => {
       const up = await vubelFetch(`/shopee/login/status?sessionId=${encodeURIComponent(sessionId)}`, 'GET');
       const j = up.json || {};
       if (!up.ok && j.status !== 'pending') {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra xác minh (${up.status})`),
         });
@@ -1683,7 +1791,7 @@ const server = http.createServer(async (req, res) => {
       });
       const j = up.json || {};
       if (!up.ok || j.ok === false) {
-        return sendJson(res, up.status || 502, {
+        return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           error: j.error || '',
           msg: maskBrandText(j.message || j.msg || j.error || `Không thể bật xác minh bằng mật khẩu điện tử (${up.status})`),
@@ -1729,7 +1837,7 @@ const server = http.createServer(async (req, res) => {
         const pUp = await vubelFetch('/shopee/device/pending', 'POST', payload);
         const pj = pUp.json || {};
         if (!pUp.ok || pj.ok === false) {
-          return sendJson(res, pUp.status || 502, {
+          return sendJson(res, upstreamErrStatus(pUp.status), {
             ok: false,
             msg: maskBrandText(pj.message || pj.msg || pj.error || `Không kiểm tra được yêu cầu đăng nhập (${pUp.status})`),
           });
@@ -1762,7 +1870,7 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(pj.data?.message || ''),
         });
       }
-      return sendJson(res, up.status || 502, {
+      return sendJson(res, upstreamErrStatus(up.status), {
         ok: false,
         error: j.error || '',
         msg: maskBrandText(j.message || j.msg || j.error || `Phê duyệt đăng nhập thất bại (${up.status})`),
@@ -1934,7 +2042,7 @@ function bridgeWebSocket(node, clientWs, pathWithQuery) {
 
 server.listen(PORT, HOST, async () => {
   console.log(`[server] TrienChanger gateway listening on http://${HOST}:${PORT}`);
-  if (APP_PASSWORD && !process.env.SESSION_SECRET) {
+  if (APP_PASSWORD && !process.env.SESSION_SECRET && !_derivedSecretSeed) {
     console.warn('[auth] SESSION_SECRET is not set; login sessions will reset on restart.');
   }
   await Promise.allSettled([
