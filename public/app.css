@@ -913,8 +913,12 @@ tr.reg-row-done td {
   background: color-mix(in srgb, var(--bad) 15%, var(--card));
 }
 
+tr.reg-row-picked td {
+  background: color-mix(in srgb, #eab308 26%, var(--card));
+}
+
 tr.reg-row-picked td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 #eab308;
 }
 
 .reg-st-badge {

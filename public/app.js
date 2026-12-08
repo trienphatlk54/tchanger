@@ -3141,7 +3141,7 @@ function renderRegHistory(slot) {
           return `
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
               <td>
-                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Đang chọn' : 'Chọn'}</button>
+                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Using' : 'Chọn'}</button>
               </td>
               <td class="mono"><b>${esc(d.phone || d.username || '—')}</b></td>
               <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
