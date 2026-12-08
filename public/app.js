@@ -2,8 +2,10 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const dt = (s) => {
   if (!s) return '—';
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? s : d.toLocaleString('vi-VN', { hour12: false });
+  const txt = String(s).trim();
+  if (/^\d{1,2}:\d{2}(:\d{2})?\s+\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(txt)) return txt;
+  const d = new Date(txt);
+  return Number.isNaN(d.getTime()) ? txt : d.toLocaleString('vi-VN', { hour12: false });
 };
 const mb = (b) => (b ? (b / 1048576).toFixed(1) + ' MB' : '—');
 const gb = (b) => ((b || 0) / 1073741824).toFixed(2) + ' GB';
@@ -2287,6 +2289,143 @@ function generateVnPhone099() {
 }
 
 const _recentGenAddrs = [];
+const ADDR_LANDMARKS = [
+  '(gần ngã tư)', '(đối diện Bách Hóa Xanh)', '(nhà cửa cuốn xám)',
+  '(kế bên tiệm thuốc tây)', '(khúc gần chợ)', '(cạnh quán cà phê góc phố)',
+  '(đối diện tiệm tạp hóa)', '(nhà cổng sắt xanh)', '(gần Circle K)',
+  '(sát bên tiệm sửa xe)', '(đối diện WinMart+)', '(kế bên quán trà sữa)',
+  '(nhà có cây xoài trước cổng)', '(gần trụ ATM)', '(đối diện trường tiểu học)',
+  '(sau lưng quán phở)', '(nhà mái tôn xanh)', '(gần ngã ba đèn đỏ)',
+  '(kế bên tiệm cắt tóc)', '(đối diện chung cư)', '(cạnh cửa hàng điện thoại)',
+  '(gần bùng binh)', '(nhà tường vàng)', '(sát quán bún bò)',
+  '(kế bên siêu thị mini)', '(gần trạm xe buýt)', '(nhà có giàn hoa giấy)',
+  '(đối diện nhà văn hóa)', '(gần điểm giao dịch)', '(kế tiệm giặt ủi)',
+];
+const ADDR_DELIVERY_NOTES = [
+  'tới đầu hẻm gọi ra lấy', 'gọi trước 5p', 'treo trước cổng',
+  'gửi bảo vệ giúp', 'giao sau 17h', 'tới gọi mình ra nhận',
+  'không nghe máy thì nhắn tin giúp', 'giao giờ hành chính', 'gửi chú bảo vệ đầu hẻm',
+  'alô trước khi tới 10p', 'nhắn tin khi tới nơi', 'để ở kệ trước nhà giúp mình',
+  'giao buổi chiều giúp mình', 'tới trước cổng bấm chuông', 'tới hẻm alo ra lấy liền',
+];
+
+function randInt(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+function pickOne(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function generateHouseOrAlleyPrefix(avoidRaw = '') {
+  const letters = ['A', 'B', 'C', 'D'];
+  for (let t = 0; t < 6; t++) {
+    const mode = Math.random();
+    let cand;
+    if (mode < 0.25) {
+      cand = `${randInt(12, 480)}/${randInt(1, 38)}`;
+    } else if (mode < 0.45) {
+      cand = `${randInt(10, 420)}${pickOne(letters)}`;
+    } else if (mode < 0.62) {
+      cand = `${randInt(12, 260)}/${randInt(2, 25)}${pickOne(letters)}`;
+    } else if (mode < 0.78) {
+      cand = pickOne([
+        `Hẻm ${randInt(12, 280)}`,
+        `Hẻm ${randInt(15, 190)}/${randInt(2, 18)}`,
+        `Số ${randInt(3, 68)} hẻm ${randInt(12, 180)}`,
+      ]);
+    } else {
+      cand = pickOne([
+        `Đầu hẻm ${randInt(12, 220)}`,
+        `Cuối hẻm ${randInt(15, 220)}`,
+        `Nhà trọ hẻm ${randInt(11, 160)}`,
+        `Trong hẻm ${randInt(14, 180)}`,
+        `Nhà cuối hẻm ${randInt(12, 160)}`,
+      ]);
+    }
+    if (!avoidRaw || !avoidRaw.startsWith(cand)) return cand;
+  }
+  return `${randInt(15, 390)}/${randInt(2, 29)}`;
+}
+
+function varyWardFormat(seg) {
+  const s = String(seg || '').trim();
+  const m = s.match(/^(?:Phường|phường|P\.?|p\.?)\s*(.+)$/);
+  if (!m) return s;
+  const wardName = m[1].trim();
+  if (!wardName || /^\d+$/.test(wardName)) return s;
+  const pfx = pickOne(['Phường ', 'P. ', 'P.', 'p. ']);
+  return `${pfx}${wardName}`;
+}
+
+function parseAddressForCooking(rawLine) {
+  let clean = String(rawLine || '').trim();
+  // Remove existing parenthesized landmarks and common trailing delivery note clauses
+  clean = clean.replace(/\([^)]*\)/g, ' ');
+  clean = clean.replace(/\s*[-–·]\s*(?:gọi|tới|treo|gửi|giao|alô|nhắn|để|không nghe)[^,]*$/i, '');
+  clean = clean.replace(/\s*,\s*(?:gọi trước|tới đầu hẻm|treo trước|gửi bảo vệ|giao sau|giao giờ|tới gọi|nhắn |alô )[^,]*$/i, '');
+  clean = clean.replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').trim();
+
+  const parts = clean.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return null;
+
+  const adminRe = /^(?:Phường|P\.|p\.|Xã|Thị trấn|TT\.|Quận|Q\.|q\.|Huyện|H\.|Thành phố|TP\.|Tỉnh|Thủ Đức|TP\.?\s*HCM|Hồ Chí Minh|Hà Nội|Đà Nẵng|Bình Dương|Đồng Nai|Cần Thơ|Hải Phòng)/i;
+  let adminIdx = parts.findIndex((p, idx) => idx > 0 && adminRe.test(p));
+  if (adminIdx === -1 && parts.length > 1) adminIdx = 1;
+
+  const frontParts = adminIdx > 0 ? parts.slice(0, adminIdx) : [parts[0]];
+  const adminParts = adminIdx > 0 ? parts.slice(adminIdx) : [];
+
+  const stripLeadingNumRe = /^\s*(?:Số(?:\s+nhà)?\s+|Đầu\s+hẻm\s+|Cuối\s+hẻm\s+|Nhà\s+(?:trọ\s+)?(?:cuối\s+)?hẻm\s+|Trong\s+hẻm\s+|Dãy\s+trọ\s+hẻm\s+|Hẻm\s+|Ngõ\s+|Ngách\s+|Kiệt\s+|Lô\s+)?\d+(?:[\/.\-]\d+)*[A-Za-z]?(?:\s*(?:hẻm|ngõ|ngách)\s+\d+(?:[\/.\-]\d+)*[A-Za-z]?)?\s*[-–]?\s*/i;
+  const buildingRe = /^(?:Chung cư|CC|Khu\s+dân\s+cư|KDC|Khu\s+đô\s+thị|KĐT|Tòa|Block|Lô|Căn\s+hộ|Landmark|Vinhomes|Masteri)(?=\s|$)/i;
+
+  let coreStreet = '';
+  let buildingName = '';
+  for (const fp of frontParts) {
+    if (!buildingName && buildingRe.test(fp) && frontParts.length > 1) {
+      buildingName = fp;
+      continue;
+    }
+    const stripped = fp.replace(stripLeadingNumRe, '').trim();
+    const chosen = stripped || fp;
+    coreStreet = coreStreet ? `${coreStreet}, ${chosen}` : chosen;
+  }
+  if (!coreStreet) coreStreet = buildingName || frontParts[0];
+
+  const normalizedAdmin = adminParts.map((seg, i) => (i === 0 ? varyWardFormat(seg) : seg)).join(', ');
+  return {
+    raw: rawLine,
+    buildingName,
+    coreStreet,
+    adminTail: normalizedAdmin,
+  };
+}
+
+function cookAddressFromBase(rawLine) {
+  const parsed = parseAddressForCooking(rawLine);
+  if (!parsed) return '';
+  const { coreStreet, buildingName, adminTail } = parsed;
+  const numOrAlley = generateHouseOrAlleyPrefix(rawLine);
+  const landmark = pickOne(ADDR_LANDMARKS);
+  const note = pickOne(ADDR_DELIVERY_NOTES);
+  const lmBare = landmark.replace(/^\(|\)$/g, '');
+
+  const locPrimary = buildingName
+    ? `${numOrAlley} ${coreStreet} (${buildingName})`
+    : `${numOrAlley} ${coreStreet}`;
+  const locFlipped = buildingName
+    ? `${buildingName}, ${numOrAlley} ${coreStreet}`
+    : `${coreStreet}, ${numOrAlley}`;
+
+  const patterns = [
+    () => adminTail ? `${locPrimary} ${landmark}, ${adminTail}, ${note}` : `${locPrimary} ${landmark}, ${note}`,
+    () => adminTail ? `${locPrimary}, ${adminTail} ${landmark} - ${note}` : `${locPrimary} ${landmark} - ${note}`,
+    () => adminTail ? `${locPrimary} (${note}; ${lmBare}), ${adminTail}` : `${locPrimary} (${note}; ${lmBare})`,
+    () => adminTail ? `${locFlipped} ${landmark}, ${adminTail} (${note})` : `${locFlipped} ${landmark} (${note})`,
+    () => adminTail ? `${locPrimary}, ${adminTail}, ${landmark} · ${note}` : `${locPrimary}, ${landmark} · ${note}`,
+  ];
+  return pickOne(patterns)();
+}
+
 function pickSavedAddress() {
   let raw = appState.addressText || '';
   if (!raw) {
@@ -2294,13 +2433,15 @@ function pickSavedAddress() {
   }
   const lines = String(raw).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (!lines.length) return '';
-  if (lines.length === 1) return lines[0];
-  const pool = lines.filter((a) => !_recentGenAddrs.includes(a));
-  const src = pool.length ? pool : lines;
-  const picked = src[Math.floor(Math.random() * src.length)];
-  _recentGenAddrs.push(picked);
-  if (_recentGenAddrs.length > Math.min(8, lines.length - 1)) _recentGenAddrs.shift();
-  return picked;
+  let baseLine = lines[0];
+  if (lines.length > 1) {
+    const pool = lines.filter((a) => !_recentGenAddrs.includes(a));
+    const src = pool.length ? pool : lines;
+    baseLine = src[Math.floor(Math.random() * src.length)];
+    _recentGenAddrs.push(baseLine);
+    if (_recentGenAddrs.length > Math.min(8, lines.length - 1)) _recentGenAddrs.shift();
+  }
+  return cookAddressFromBase(baseLine) || baseLine;
 }
 
 function sendGeneratedToSlot(slot, kind) {
@@ -2648,7 +2789,7 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
 
 function regApiCreatedAt(src, data = null) {
   const d = data || src?.data || {};
-  return d.timeCreated || d.createdAt || d.created_at || d.time || d.ctime
+  return d.time_reg || d.timeCreated || d.createdAt || d.created_at || d.time || d.ctime
     || src?.apiCreatedAt || src?.createdAt || src?.updatedAt || '';
 }
 
@@ -2710,11 +2851,9 @@ function renderRegResult(slot) {
   const itemId = st.itemId || slot.regSelectedId || '';
   const trunc = (v, n = 16) => (v && String(v).length > n ? String(v).slice(0, n) + '…' : (v || '—'));
 
-  const statusHtml = st.pending
-    ? `<div class="reg-status-bar"><span class="pill warn">⏳ ${esc(st.step || st.status || 'Đang thuê SIM & chờ OTP…')}</span>${st.jobId ? `<span class="mono small mute">${esc(st.jobId)}</span>` : ''}</div>`
-    : st.errorMsg
-      ? `<div class="reg-status-bar"><span class="small" style="color:var(--bad)">✖ ${esc(st.errorMsg)}</span></div>`
-      : '';
+  const statusHtml = (!st.pending && st.errorMsg)
+    ? `<div class="reg-status-bar"><span class="small" style="color:var(--bad)">✖ ${esc(st.errorMsg)}</span></div>`
+    : '';
 
   const ivs = st.ivs || null;
   const ivsHtml = ivs ? `
@@ -3245,7 +3384,13 @@ async function startRegAcc(slot) {
 
     upsertRegHistoryItem(slot, res.data, res.sheet, res.item);
     slot.logln(`✔ Đã tạo acc: ${res.data?.phone || res.data?.username || 'OK'}`, 'ok');
-    toast(`[${slot.label}] Tạo Account thành công!`);
+    if (res.sheet && res.sheet.saved === false) {
+      const shErr = res.sheet.error || 'Chưa có quyền ghi Sheet (Editor)';
+      slot.logln(`⚠ Chưa lưu được vào Google Sheet: ${shErr}`, 'bad');
+      toast(`[${slot.label}] Đã tạo acc, nhưng Google Sheet chưa lưu được (${shErr})`, true);
+    } else {
+      toast(`[${slot.label}] Tạo Account thành công!`);
+    }
   } catch (e) {
     slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: e.message };
     renderRegResult(slot);
@@ -3284,7 +3429,13 @@ async function pollRegStatus(slot, jobId) {
     if (j.ok && j.data) {
       upsertRegHistoryItem(slot, j.data, j.sheet, j.item);
       slot.logln(`✔ Đã tạo acc: ${j.data.phone || j.data.username || 'OK'}`, 'ok');
-      toast(`[${slot.label}] Tạo Account thành công!`);
+      if (j.sheet && j.sheet.saved === false) {
+        const shErr = j.sheet.error || 'Chưa có quyền ghi Sheet (Editor)';
+        slot.logln(`⚠ Chưa lưu được vào Google Sheet: ${shErr}`, 'bad');
+        toast(`[${slot.label}] Đã tạo acc, nhưng Google Sheet chưa lưu được (${shErr})`, true);
+      } else {
+        toast(`[${slot.label}] Tạo Account thành công!`);
+      }
       return;
     }
 

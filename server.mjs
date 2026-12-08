@@ -112,8 +112,8 @@ function persistRegStore() {
 }
 
 function resolveRegApiTime(j = {}, data = {}, serverDate = '') {
-  const raw = (data && (data.timeCreated || data.createdAt || data.created_at || data.time || data.ctime))
-    || (j && (j.timeCreated || j.createdAt || j.created_at || j.timestamp || j.time))
+  const raw = (data && (data.time_reg || data.timeCreated || data.createdAt || data.created_at || data.time || data.ctime))
+    || (j && (j.time_reg || j.timeCreated || j.createdAt || j.created_at || j.timestamp || j.time))
     || '';
   if (raw) return raw;
   if (serverDate) {
@@ -142,7 +142,11 @@ function sanitizeDeviceInfo(raw) {
 function addRegHistoryItem(slotKey, data, sheet = null, jobId = '', apiMeta = {}) {
   if (!slotKey || !data) return null;
   const apiTime = resolveRegApiTime(apiMeta.j, data, apiMeta.serverDate);
-  const enrichedData = { ...data, timeCreated: data.timeCreated || apiTime };
+  const enrichedData = {
+    ...data,
+    accountLine: data.accountLine || data.line || '',
+    timeCreated: data.time_reg || data.timeCreated || apiTime,
+  };
   const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
   const dup = list.find((x) => {
     if (jobId && x.jobId && x.jobId === jobId) return true;
