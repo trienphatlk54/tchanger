@@ -2375,17 +2375,26 @@ function parseAddressForCooking(rawLine) {
   const frontParts = adminIdx > 0 ? parts.slice(0, adminIdx) : [parts[0]];
   const adminParts = adminIdx > 0 ? parts.slice(adminIdx) : [];
 
-  const stripLeadingNumRe = /^\s*(?:Số(?:\s+nhà)?\s+|Đầu\s+hẻm\s+|Cuối\s+hẻm\s+|Nhà\s+(?:trọ\s+)?(?:cuối\s+)?hẻm\s+|Trong\s+hẻm\s+|Dãy\s+trọ\s+hẻm\s+|Hẻm\s+|Ngõ\s+|Ngách\s+|Kiệt\s+|Lô\s+)?\d+(?:[\/.\-]\d+)*[A-Za-z]?(?:\s*(?:hẻm|ngõ|ngách)\s+\d+(?:[\/.\-]\d+)*[A-Za-z]?)?\s*[-–]?\s*/i;
+  const leadingPrefixRe = /^\s*(?:(Số(?:\s+nhà)?|Đầu\s+hẻm|Cuối\s+hẻm|Nhà\s+(?:trọ\s+)?(?:cuối\s+)?hẻm|Trong\s+hẻm|Dãy\s+trọ\s+hẻm|Hẻm|Ngõ|Ngách|Kiệt|Lô)\s+)?(\d+(?:[\/.\-]\d+)*[A-Za-z]?)(?:\s*(?:hẻm|ngõ|ngách)\s+\d+(?:[\/.\-]\d+)*[A-Za-z]?)?\s*[-–]?\s*/i;
   const buildingRe = /^(?:Chung cư|CC|Khu\s+dân\s+cư|KDC|Khu\s+đô\s+thị|KĐT|Tòa|Block|Lô|Căn\s+hộ|Landmark|Vinhomes|Masteri)(?=\s|$)/i;
 
   let coreStreet = '';
   let buildingName = '';
+  let baseNum = '';
+  let isAlley = false;
+
   for (const fp of frontParts) {
     if (!buildingName && buildingRe.test(fp) && frontParts.length > 1) {
       buildingName = fp;
       continue;
     }
-    const stripped = fp.replace(stripLeadingNumRe, '').trim();
+    const m = fp.match(leadingPrefixRe);
+    if (m && !baseNum) {
+      const leadWord = m[1] || '';
+      baseNum = m[2] || '';
+      isAlley = /^(?:đầu\s+hẻm|cuối\s+hẻm|nhà\s+|trong\s+hẻm|dãy\s+trọ|hẻm|ngõ|ngách|kiệt)/i.test(leadWord);
+    }
+    const stripped = fp.replace(leadingPrefixRe, '').trim();
     const chosen = stripped || fp;
     coreStreet = coreStreet ? `${coreStreet}, ${chosen}` : chosen;
   }
@@ -2397,14 +2406,43 @@ function parseAddressForCooking(rawLine) {
     buildingName,
     coreStreet,
     adminTail: normalizedAdmin,
+    baseNum,
+    isAlley,
   };
+}
+
+function cookFromExistingPrefix(baseNum, isAlley) {
+  const curDepth = (baseNum.match(/\//g) || []).length;
+  const extraCount = curDepth === 0
+    ? (Math.random() < 0.55 ? 2 : 1)
+    : (curDepth === 1 ? (Math.random() < 0.8 ? 1 : 0) : 0);
+
+  const subs = [];
+  for (let i = 0; i < extraCount; i++) {
+    subs.push(String(Math.floor(Math.random() * 48) + 1));
+  }
+  if (subs.length > 0 && !/[A-Za-z]$/.test(baseNum) && Math.random() < 0.2) {
+    subs[subs.length - 1] += pickOne(['A', 'B']);
+  }
+  const combinedNum = subs.length ? `${baseNum}/${subs.join('/')}` : baseNum;
+
+  if (isAlley) {
+    const alleyLabel = pickOne(['Hẻm', 'hẻm', 'Đầu hẻm', 'Cuối hẻm', 'Nhà trọ hẻm', 'Trong hẻm']);
+    return `${alleyLabel} ${combinedNum}`;
+  }
+  const r = Math.random();
+  if (r < 0.55) return combinedNum;
+  if (r < 0.8) return `Số ${combinedNum}`;
+  return `Hẻm ${combinedNum}`;
 }
 
 function cookAddressFromBase(rawLine) {
   const parsed = parseAddressForCooking(rawLine);
   if (!parsed) return '';
-  const { coreStreet, buildingName, adminTail } = parsed;
-  const numOrAlley = generateHouseOrAlleyPrefix(rawLine);
+  const { coreStreet, buildingName, adminTail, baseNum, isAlley } = parsed;
+  const numOrAlley = baseNum
+    ? cookFromExistingPrefix(baseNum, isAlley)
+    : generateHouseOrAlleyPrefix(rawLine);
   const landmark = pickOne(ADDR_LANDMARKS);
   const note = pickOne(ADDR_DELIVERY_NOTES);
   const lmBare = landmark.replace(/^\(|\)$/g, '');
