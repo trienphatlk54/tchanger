@@ -372,8 +372,8 @@ class PhoneSlot {
                   <div class="reg-row1">
                     <select id="${k}-regProvider" aria-label="Cổng SMS"></select>
                     <select id="${k}-regPlatform" aria-label="Nền tảng tạo account">
+                      <option value="mobile" selected>Mobile (1.5 cr)</option>
                       <option value="web">Web (1 cr)</option>
-                      <option value="mobile">Mobile (1.5 cr)</option>
                     </select>
                     <label class="small mute nowrap" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;flex:0 0 auto">
                       <input type="checkbox" id="${k}-regBackSo" checked> Back số
@@ -1529,8 +1529,15 @@ class PhoneSlot {
   }
 
   restoreBk(bid) {
-    const b = this.BK[bid];
-    if (!b || !confirm(`[${this.label}] Restore "${b.name}"? Dữ liệu hiện tại trên máy sẽ bị thay thế.`)) return;
+    const b = this.BK[bid] || this.ALL_BK_LIST.find((x) => x.id === bid);
+    if (!b) return;
+    const isUsed = Number(b.restoreCount || 0) !== 0;
+    const isCurrent = this.isBackupOnMachine(b);
+    if (isUsed || isCurrent) {
+      openRestoreWarnModal(this, b, { isUsed, isCurrent });
+      return;
+    }
+    if (!confirm(`[${this.label}] Restore "${b.name}"? Dữ liệu hiện tại trên máy sẽ bị thay thế.`)) return;
     this.cmd('restore', { backupId: b.id });
     if ($('nextAccModal').open) $('nextAccModal').close();
   }
@@ -2160,8 +2167,13 @@ function syncRegControls() {
         pill.textContent = `⏳ ${active.step || active.status || 'Đang chạy…'}`;
         pill.className = 'pill warn';
       } else if (info && info.ok) {
-        const sheetBadge = info.sheetConnected ? ` · Sheet: ${info.sheetTab || 'OK'}` : '';
-        pill.textContent = `Credits: ${info.credits} · Hôm nay: ${info.regToday}${sheetBadge}`;
+        const linkUrl = info.sheetUrl || (info.sheetId ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(info.sheetId)}/edit` : '');
+        const sheetHtml = info.sheetConnected
+          ? (linkUrl
+              ? ` · Sheet: <a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer" title="Mở Google Sheet">${esc(info.sheetTab || 'Trang tính1')} ↗</a>`
+              : ` · Sheet: ${esc(info.sheetTab || 'OK')}`)
+          : '';
+        pill.innerHTML = `Credits: ${esc(info.credits)} · Hôm nay: ${esc(info.regToday)}${sheetHtml}`;
         pill.className = 'pill ' + (info.credits > 0 ? 'ok' : 'bad');
       } else {
         pill.textContent = 'Credits: —';
@@ -2409,7 +2421,6 @@ function renderRegResult(slot) {
             <th>Username</th>
             <th>Mật khẩu</th>
             <th>Time Created</th>
-            <th>Cookie</th>
             <th>Cookie SPC_ST</th>
           </tr>
         </thead>
@@ -2435,12 +2446,6 @@ function renderRegResult(slot) {
             </td>
             <td>
               <span class="small mute">${esc(createdStr)}</span>
-            </td>
-            <td>
-              <div class="reg-cell-stack">
-                <span class="mono mute">${esc(trunc(d.cookie_vubel || d.cookie || d.spc_f, 16))}</span>
-                ${(d.cookie_vubel || d.spc_f) ? `<div class="reg-cell-btns">${d.cookie_vubel ? `<button type="button" class="btn xs soft" data-rcopy="cookie_vubel">Vubel</button>` : ''}${d.spc_f ? `<button type="button" class="btn xs ghost" data-rcopy="spc_f">SPC_F</button>` : ''}</div>` : ''}
-              </div>
             </td>
             <td>
               <button type="button" class="btn xs" data-reg-fetch-st>${slot._fetchingSt ? '⏳ Đang lấy…' : 'Lấy SPC_ST'}</button>
@@ -2534,10 +2539,46 @@ function renderRegHistory(slot) {
   fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5);
 }
 
+let _pendingRestoreWarn = null;
+function openRestoreWarnModal(slot, b, flags = {}) {
+  const modal = $('restoreWarnModal');
+  const box = $('restoreWarnMsg');
+  if (!modal || !box) {
+    if (confirm(`[${slot.label}] CẢNH BÁO: Restore "${b.name}"?`)) {
+      slot.cmd('restore', { backupId: b.id });
+      if ($('nextAccModal')?.open) $('nextAccModal').close();
+    }
+    return;
+  }
+  const reasons = [];
+  if (flags.isCurrent) {
+    reasons.push(`<div>• <b>Dòng hiện tại</b> đang chạy trên <b>${esc(slot.label)}</b> (Serial: <span class="mono">${esc(b.serial || '—')}</span>).</div>`);
+  }
+  if (flags.isUsed) {
+    reasons.push(`<div>• <b>Dòng tô đỏ</b> đã từng dùng (Lượt: <b>${esc(b.restoreCount)}</b> ≠ 0).</div>`);
+  }
+  box.innerHTML = `
+    <div>Bạn sắp Restore backup <b>${esc(b.name)}</b> trên <b>${esc(slot.label)} (#${esc(slot.deviceId)})</b>:</div>
+    ${reasons.join('')}
+    <div class="mute">Dữ liệu hiện tại trên máy sẽ bị ghi đè. Hãy xác nhận nếu bạn muốn tiếp tục.</div>
+  `;
+  _pendingRestoreWarn = { slot, bid: b.id };
+  if (!modal.open) modal.showModal();
+}
+
 let _spcStModalBound = false;
 function bindSpcStModalEvents() {
   if (_spcStModalBound) return;
   _spcStModalBound = true;
+  $('restoreWarnConfirmBtn')?.addEventListener('click', () => {
+    const p = _pendingRestoreWarn;
+    _pendingRestoreWarn = null;
+    if ($('restoreWarnModal')?.open) $('restoreWarnModal').close();
+    if (!p) return;
+    p.slot.cmd('restore', { backupId: p.bid });
+    if ($('nextAccModal')?.open) $('nextAccModal').close();
+  });
+  $('restoreWarnModal')?.addEventListener('close', () => { _pendingRestoreWarn = null; });
   $('spcStCopyBtn')?.addEventListener('click', () => {
     const val = $('spcStText')?.value || '';
     if (!val) { toast('Chưa có SPC_ST để sao chép', true); return; }

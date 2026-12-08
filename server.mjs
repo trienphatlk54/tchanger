@@ -1019,6 +1019,9 @@ const server = http.createServer(async (req, res) => {
         sheetConnected: Boolean(d.sheet?.connected),
         sheetId: d.sheet?.sheetId || '',
         sheetTab: d.sheet?.sheetTab || '',
+        sheetUrl: d.sheet?.sheetId
+          ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(d.sheet.sheetId)}/edit`
+          : (VUBEL_SHEET_URL || ''),
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
       });

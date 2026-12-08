@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 2 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=14">
+  <link rel="stylesheet" href="/app.css?v=15">
 </head>
 <body>
   <header class="topbar">
@@ -163,6 +163,20 @@
     </div>
   </dialog>
 
+  <!-- Dialog Cảnh báo Restore (dòng đỏ L!=0 hoặc dòng hiện tại) -->
+  <dialog id="restoreWarnModal" aria-labelledby="restoreWarnTitle">
+    <div class="dlg-head">
+      <h1 id="restoreWarnTitle" style="color:var(--bad)">⚠ Cảnh báo Restore</h1>
+      <span class="sp"></span>
+      <form method="dialog"><button type="submit" class="btn sm ghost" value="cancel">Đóng</button></form>
+    </div>
+    <div class="restore-warn-box" id="restoreWarnMsg"></div>
+    <div class="acts" style="margin-top:12px">
+      <button type="button" class="btn danger" id="restoreWarnConfirmBtn">Tiếp tục Restore</button>
+      <form method="dialog"><button type="submit" class="btn ghost" value="cancel">Huỷ</button></form>
+    </div>
+  </dialog>
+
   <!-- Dialog Local Auth -->
   <dialog id="authModal" closedby="none" aria-labelledby="authTitle">
     <div class="dlg-head">
@@ -197,6 +211,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=17"></script>
+  <script src="/app.js?v=18"></script>
 </body>
 </html>

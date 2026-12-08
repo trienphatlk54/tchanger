@@ -181,6 +181,19 @@ body {
 .pill.warn { color: var(--warn); }
 .pill.bad { color: var(--bad); }
 .pill.active-focus { border-color: var(--accent); color: var(--accent); }
+.pill a { color: inherit; text-decoration: underline; font-weight: 600; }
+
+.restore-warn-box {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--bad) 50%, var(--line));
+  background: color-mix(in srgb, var(--bad) 10%, var(--card));
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
 .wrap {
   max-width: 1760px;
