@@ -1002,7 +1002,6 @@ class PhoneSlot {
     if (!t.trim()) { toast('Nhập voucher cần gửi', true); return; }
     if (!this.P) { toast(`[${this.label}] Màn hình chưa kết nối`, true); return; }
     this.P.pasteText(t);
-    this.logln(`Đã gửi voucher: ${t}`);
     toast(`[${this.label}] Đã gửi voucher`);
   }
 
@@ -2543,7 +2542,6 @@ function sendGeneratedToSlot(slot, kind) {
     return;
   }
   slot.P.pasteText(val);
-  slot.logln(`Đã gửi ${label}: ${val}`);
   toast(`[${slot.label}] Đã gửi ${label}: ${val}`);
 }
 
@@ -3086,6 +3084,17 @@ function renderRegResult(slot) {
   if (appState.spcStModalSlotKey === slot.key && $('spcStModal')?.open) renderSpcStModal();
 }
 
+function dtShort(v) {
+  if (!v) return '—';
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm} ${hh}:${mi}`;
+}
+
 function renderRegHistory(slot) {
   const box = slot.el('regHistBox');
   if (!box) return;
@@ -3093,8 +3102,8 @@ function renderRegHistory(slot) {
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Tài khoản</th><th>User / Pass</th><th>Thời gian tạo</th><th>Status</th><th>Chọn</th></tr></thead>
-        <tbody><tr><td colspan="5" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
+        <thead><tr><th>SĐT</th><th>User</th><th>Pass</th><th>Máy</th><th>Thời gian</th><th>Status</th><th>Chọn</th></tr></thead>
+        <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
     box.style.maxBlockSize = '';
@@ -3105,11 +3114,13 @@ function renderRegHistory(slot) {
     <table class="reg-hist-tbl">
       <thead>
         <tr>
-          <th>Tài khoản</th>
-          <th>User / Pass</th>
-          <th>Thời gian tạo</th>
+          <th>SĐT</th>
+          <th>User</th>
+          <th>Pass</th>
+          <th>Máy</th>
+          <th>Thời gian</th>
           <th>Status</th>
-          <th>Thao tác</th>
+          <th>Chọn</th>
         </tr>
       </thead>
       <tbody>
@@ -3118,28 +3129,23 @@ function renderRegHistory(slot) {
           const done = Boolean(it.sentUser && it.sentPass);
           const picked = it.id === slot.regSelectedId;
           const apiTime = regApiCreatedAt(it, d);
+          const devTxt = it.deviceInfo && (it.deviceInfo.model || it.deviceInfo.serial)
+            ? [it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · ')
+            : '—';
           return `
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
-              <td class="nowrap">
-                <div class="mono"><b>${esc(d.phone || d.username || '—')}</b></div>
-                ${it.deviceInfo && (it.deviceInfo.model || it.deviceInfo.serial)
-                  ? `<div class="small mute" title="${esc(it.deviceInfo.label || '')}">${esc([it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · '))}</div>`
-                  : ''}
-              </td>
-              <td class="mono small">
-                <div>${esc(d.username || '—')} ${it.sentUser ? '✓' : ''}</div>
-                <div class="mute">${esc(d.password || '—')} ${it.sentPass ? '✓' : ''}</div>
-              </td>
-              <td class="small mute">
-                ${apiTime ? esc(dt(apiTime)) : '—'}
-              </td>
-              <td class="nowrap">
+              <td class="mono"><b>${esc(d.phone || d.username || '—')}</b></td>
+              <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
+              <td class="mono small reg-hist-cell-trunc mute" title="${esc(d.password || '')}">${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
+              <td class="small mute reg-hist-cell-trunc" title="${esc(it.deviceInfo?.label ? `${it.deviceInfo.label} · ${devTxt}` : devTxt)}">${esc(devTxt)}</td>
+              <td class="small mute" title="${apiTime ? esc(dt(apiTime)) : ''}">${apiTime ? esc(dtShort(apiTime)) : '—'}</td>
+              <td>
                 <label class="reg-st-badge ${done ? 'bad' : 'ok'}">
                   <input type="checkbox" ${done ? 'checked' : ''} disabled>
                   <span>${done ? 'Đã làm' : 'Chưa làm'}</span>
                 </label>
               </td>
-              <td class="nowrap">
+              <td>
                 <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Đang chọn' : 'Chọn'}</button>
               </td>
             </tr>
@@ -3379,7 +3385,6 @@ async function fetchSpcStForSlot(slot, force = false, manualInput = '') {
       slot.regState.ivs = { sessionId: res.sessionId, msg: res.msg || 'Cần xác minh đăng nhập', polling: false };
       renderRegResult(slot);
       renderSpcStModal();
-      slot.logln(`Lấy SPC_ST cần xác minh IVS (${res.sessionId})`);
       toast(`[${slot.label}] Chọn phương thức xác minh IVS`, true);
       return;
     }
@@ -3417,13 +3422,11 @@ async function fetchSpcStForSlot(slot, force = false, manualInput = '') {
       upsertRegHistoryItem(slot, mergedData, null);
       if (slot.regState) slot.regState.sheetSync = res.sheetSync || null;
     }
-    slot.logln(`✔ Đã lấy SPC_ST cho ${mergedData.phone || mergedData.username || 'acc'}`, 'ok');
     toast(res.sheetSync?.saved ? `[${slot.label}] Đã lấy & lưu SPC_ST vào Google Sheet!` : `[${slot.label}] Đã lấy Cookie SPC_ST thành công!`);
   } catch (e) {
     if (slot.regState) slot.regState.stError = e.message;
     renderRegResult(slot);
     renderSpcStModal();
-    slot.logln(`✖ Lấy SPC_ST lỗi: ${e.message}`, 'bad');
     toast(`[${slot.label}] ${e.message}`, true);
   } finally {
     slot._fetchingSt = false;

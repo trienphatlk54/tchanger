@@ -890,9 +890,15 @@ table.reg-hist-tbl thead th {
 }
 
 table.reg-hist-tbl tbody td {
-  padding: 4px 4px;
+  padding: 4px 5px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
+  white-space: nowrap;
+}
+.reg-hist-cell-trunc {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 table.reg-hist-tbl tbody tr:last-child td {
