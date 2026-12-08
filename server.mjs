@@ -54,8 +54,11 @@ const PANDA_API_TOKEN = process.env.PANDA_API_TOKEN || '';
 const PANDA_MERCHANT_ID = process.env.PANDA_MERCHANT_ID || '';
 const VUBEL_API_BASE = (process.env.VUBEL_API_BASE || 'https://dodanhvu.net/v1').replace(/\/+$/, '');
 const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
-const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1JNca-Er91oneByewr-Agnq63I_TkKO9vQ03cwuI-7Ew/edit?usp=sharing').trim();
+const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1ivIv_PwOkEIxljvJ2qTSuUVnWf7_XNXV2mChmJWNhUU/edit?gid=0#gid=0').trim();
 const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
+const GOOGLE_SHEET_WEBHOOK_URL = (process.env.GOOGLE_SHEET_WEBHOOK_URL || '').trim();
+const GOOGLE_SERVICE_ACCOUNT_JSON = (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
+const GOOGLE_SERVICE_ACCOUNT_FILE = (process.env.GOOGLE_SERVICE_ACCOUNT_FILE || '').trim();
 
 const pandaRotateMeta = new Map();
 const REG_SAVED_FILE = process.env.REG_SAVED_FILE
@@ -815,6 +818,200 @@ async function ensureVubelSheetLinked(force = false) {
   return null;
 }
 
+let cachedGoogleToken = { token: '', exp: 0 };
+
+function loadGoogleServiceAccount() {
+  try {
+    if (GOOGLE_SERVICE_ACCOUNT_JSON) {
+      return JSON.parse(GOOGLE_SERVICE_ACCOUNT_JSON);
+    }
+    if (GOOGLE_SERVICE_ACCOUNT_FILE && fs.existsSync(GOOGLE_SERVICE_ACCOUNT_FILE)) {
+      return JSON.parse(fs.readFileSync(GOOGLE_SERVICE_ACCOUNT_FILE, 'utf8'));
+    }
+    const defaultSaPath = path.join(__dirname, 'google-service-account.json');
+    if (fs.existsSync(defaultSaPath)) {
+      return JSON.parse(fs.readFileSync(defaultSaPath, 'utf8'));
+    }
+  } catch {}
+  return null;
+}
+
+function base64Url(input) {
+  return Buffer.from(input).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function getGoogleSheetsToken(sa) {
+  if (!sa?.client_email || !sa?.private_key) return '';
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (cachedGoogleToken.token && cachedGoogleToken.exp - 60 > nowSec) {
+    return cachedGoogleToken.token;
+  }
+  const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = base64Url(JSON.stringify({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/spreadsheets',
+    aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+    exp: nowSec + 3600,
+    iat: nowSec,
+  }));
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(`${header}.${claim}`);
+  const sig = base64Url(signer.sign(sa.private_key));
+  const assertion = `${header}.${claim}.${sig}`;
+
+  const r = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) {
+    throw new Error(j.error_description || j.error || `Google OAuth HTTP ${r.status}`);
+  }
+  cachedGoogleToken = { token: j.access_token, exp: nowSec + Number(j.expires_in || 3600) };
+  return j.access_token;
+}
+
+function colIndexToA1(idx) {
+  let n = idx + 1;
+  let out = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+async function syncSpcStToGoogleSheet(opts = {}) {
+  const spcSt = String(opts.spc_st || '').trim();
+  if (!spcSt) return { saved: false, reason: 'empty_spc_st' };
+  const sheetId = extractSheetId(VUBEL_SHEET_URL);
+  const sheetTab = VUBEL_SHEET_TAB || 'Trang tính1';
+  const phone = String(opts.phone || '').trim();
+  const username = String(opts.username || '').trim();
+  const password = String(opts.password || '').trim();
+  const accountLine = String(opts.accountLine || '').trim();
+  const timeCreated = String(opts.timeCreated || '').trim();
+
+  if (GOOGLE_SHEET_WEBHOOK_URL) {
+    try {
+      const r = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save_spc_st',
+          sheetId,
+          sheetTab,
+          columnName: 'SPC_ST',
+          phone,
+          username,
+          password,
+          accountLine,
+          spc_st: spcSt,
+          timeCreated,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false) {
+        return { saved: false, reason: 'webhook_error', msg: j.msg || j.error || `Webhook HTTP ${r.status}` };
+      }
+      return { saved: true, via: 'webhook', columnName: 'SPC_ST', row: j.row || null };
+    } catch (e) {
+      return { saved: false, reason: 'webhook_error', msg: e.message };
+    }
+  }
+
+  const sa = loadGoogleServiceAccount();
+  if (sa) {
+    try {
+      const token = await getGoogleSheetsToken(sa);
+      const apiRoot = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
+      const readRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!A:Z`)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      const readJson = await readRes.json().catch(() => ({}));
+      if (!readRes.ok) {
+        return { saved: false, reason: 'sheets_api_error', msg: readJson.error?.message || `Sheets API HTTP ${readRes.status}` };
+      }
+      const values = Array.isArray(readJson.values) ? readJson.values : [];
+      const headers = Array.isArray(values[0]) ? [...values[0]] : [];
+      let colIdx = headers.findIndex((h) => String(h || '').trim().toUpperCase() === 'SPC_ST');
+      if (colIdx === -1) {
+        colIdx = Math.max(4, headers.length);
+        const colLetter = colIndexToA1(colIdx);
+        await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}1`)}?valueInputOption=RAW`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ values: [['SPC_ST']] }),
+          signal: AbortSignal.timeout(15000),
+        });
+      }
+
+      let matchRowNum = -1;
+      for (let i = 1; i < values.length; i++) {
+        const colA = String(values[i]?.[0] || '');
+        if (
+          (accountLine && colA === accountLine) ||
+          (username && colA.includes(`|${username}|`)) ||
+          (phone && colA.includes(`|${phone}|`)) ||
+          (phone && colA.startsWith(`${phone}|`))
+        ) {
+          matchRowNum = i + 1;
+          break;
+        }
+      }
+
+      const colLetter = colIndexToA1(colIdx);
+      if (matchRowNum > 0) {
+        const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}${matchRowNum}`)}?valueInputOption=RAW`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ values: [[spcSt]] }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!putRes.ok) {
+          const pj = await putRes.json().catch(() => ({}));
+          return { saved: false, reason: 'sheets_api_error', msg: pj.error?.message || `Sheets PUT HTTP ${putRes.status}` };
+        }
+        return { saved: true, via: 'sheets_api', columnName: 'SPC_ST', row: matchRowNum };
+      }
+
+      const newRow = new Array(colIdx + 1).fill('');
+      newRow[0] = accountLine || [phone, username, password].filter(Boolean).join('|');
+      newRow[1] = 'N/A';
+      newRow[2] = timeCreated || new Date().toLocaleString('vi-VN');
+      newRow[3] = 'TrienChanger SPC_ST';
+      newRow[colIdx] = spcSt;
+      const appRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!A:${colLetter}`)}:append?valueInputOption=RAW`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: [newRow] }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!appRes.ok) {
+        const aj = await appRes.json().catch(() => ({}));
+        return { saved: false, reason: 'sheets_api_error', msg: aj.error?.message || `Sheets Append HTTP ${appRes.status}` };
+      }
+      return { saved: true, via: 'sheets_api', columnName: 'SPC_ST', appended: true };
+    } catch (e) {
+      return { saved: false, reason: 'sheets_api_error', msg: e.message };
+    }
+  }
+
+  return {
+    saved: false,
+    reason: 'missing_credentials',
+    msg: 'Chưa cấu hình GOOGLE_SHEET_WEBHOOK_URL (Apps Script) hoặc GOOGLE_SERVICE_ACCOUNT_JSON để ghi cột SPC_ST vào Google Sheet',
+  };
+}
+
 function normalizeRotProxy(item) {
   const px = item.proxy || {};
   const ipObj = px.ipaddress || {};
@@ -1020,7 +1217,9 @@ const server = http.createServer(async (req, res) => {
         sheetId: d.sheet?.sheetId || '',
         sheetTab: d.sheet?.sheetTab || '',
         sheetUrl: d.sheet?.sheetId
-          ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(d.sheet.sheetId)}/edit`
+          ? (extractSheetId(VUBEL_SHEET_URL) === d.sheet.sheetId
+              ? VUBEL_SHEET_URL
+              : `https://docs.google.com/spreadsheets/d/${encodeURIComponent(d.sheet.sheetId)}/edit?gid=0#gid=0`)
           : (VUBEL_SHEET_URL || ''),
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
@@ -1249,13 +1448,45 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const itemId = String(body.itemId || '').trim() || null;
-      if (j.data && slotKey) mergeRegLoginData(slotKey, j.data, itemId);
+      let savedRec = null;
+      if (j.data && slotKey) savedRec = mergeRegLoginData(slotKey, j.data, itemId);
+      let sheetSync = null;
+      if (j.data?.spc_st) {
+        const dRec = savedRec?.data || {};
+        sheetSync = await syncSpcStToGoogleSheet({
+          phone: dRec.phone || j.data.account?.phone || body.phone || '',
+          username: dRec.username || j.data.account?.username || body.username || '',
+          password: dRec.password || body.password || '',
+          accountLine: dRec.accountLine || '',
+          timeCreated: dRec.timeCreated || '',
+          spc_st: j.data.spc_st,
+        });
+      }
       return sendJson(res, 200, {
         ok: true,
         need_verify: false,
         data: j.data || null,
+        sheetSync,
         msg: maskBrandText(j.message || ''),
       });
+    }
+
+    if (p === '/api/reg-acc/save-sheet-spc-st' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const spcSt = String(body.spc_st || '').trim();
+      if (!spcSt) return sendJson(res, 400, { ok: false, msg: 'Thiếu spc_st' });
+      const sheetSync = await syncSpcStToGoogleSheet({
+        phone: body.phone || '',
+        username: body.username || '',
+        password: body.password || '',
+        accountLine: body.accountLine || '',
+        timeCreated: body.timeCreated || '',
+        spc_st: spcSt,
+      });
+      return sendJson(res, 200, { ok: Boolean(sheetSync?.saved), sheetSync });
     }
 
     if (p === '/api/reg-acc/login-select' && req.method === 'POST') {
@@ -1299,11 +1530,25 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra xác minh (${up.status})`),
         });
       }
-      if (j.status === 'success' && j.data && slotKey) mergeRegLoginData(slotKey, j.data, itemId);
+      let savedRec = null;
+      if (j.status === 'success' && j.data && slotKey) savedRec = mergeRegLoginData(slotKey, j.data, itemId);
+      let sheetSync = null;
+      if (j.status === 'success' && j.data?.spc_st) {
+        const dRec = savedRec?.data || {};
+        sheetSync = await syncSpcStToGoogleSheet({
+          phone: dRec.phone || j.data.account?.phone || '',
+          username: dRec.username || j.data.account?.username || '',
+          password: dRec.password || '',
+          accountLine: dRec.accountLine || '',
+          timeCreated: dRec.timeCreated || '',
+          spc_st: j.data.spc_st,
+        });
+      }
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
         status: j.status || '',
         data: j.data || null,
+        sheetSync,
         msg: maskBrandText(j.message || j.data?.message || ''),
       });
     }

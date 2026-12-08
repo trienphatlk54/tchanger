@@ -1352,7 +1352,7 @@ class PhoneSlot {
     for (const node of tbody.querySelectorAll('[data-act]')) {
       node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
     }
-    fitRowsScrollWrap(tbody.closest('.q-bk-wrap'), tbody, null, 3);
+    fitRowsScrollWrap(tbody.closest('.q-bk-wrap'), tbody, null, 2);
   }
 
   highlightCurrentRowInTable(target = 'bk') {
@@ -2082,7 +2082,7 @@ window.addEventListener('resize', () => {
   _refitTimer = setTimeout(() => {
     for (const s of appState.slots.values()) {
       const qTbody = s.el('qBkList');
-      fitRowsScrollWrap(qTbody?.closest('.q-bk-wrap'), qTbody, null, 3);
+      fitRowsScrollWrap(qTbody?.closest('.q-bk-wrap'), qTbody, null, 2);
       const hBox = s.el('regHistBox');
       fitRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'), 5);
     }
@@ -2677,6 +2677,40 @@ function renderSpcStModal() {
   $('spcStCopyBtn').disabled = !d.spc_st;
   $('spcStSendBtn').disabled = !d.spc_st;
   $('spcStRefetchBtn').disabled = Boolean(slot._fetchingSt);
+
+  const noteEl = $('spcStSheetNote');
+  if (noteEl) {
+    const syncInfo = st.sheetSync || null;
+    if (syncInfo?.saved) {
+      noteEl.textContent = `✔ Đã tự động lưu vào cột SPC_ST của Google Sheet${syncInfo.row ? ` (dòng ${syncInfo.row})` : ''}.`;
+      noteEl.style.color = 'var(--ok)';
+      noteEl.hidden = false;
+    } else if (syncInfo && syncInfo.saved === false && syncInfo.msg) {
+      noteEl.textContent = `ℹ Sheet SPC_ST: ${syncInfo.msg}`;
+      noteEl.style.color = 'var(--warn)';
+      noteEl.hidden = false;
+    } else {
+      noteEl.textContent = '';
+      noteEl.hidden = true;
+    }
+  }
+}
+
+async function saveExistingSpcStToSheet(slot, d) {
+  if (!d?.spc_st) return;
+  try {
+    const r = await post('/api/reg-acc/save-sheet-spc-st', {
+      phone: d.phone || '',
+      username: d.username || '',
+      password: d.password || '',
+      accountLine: d.accountLine || '',
+      timeCreated: regApiCreatedAt(slot.regState, d) || '',
+      spc_st: d.spc_st,
+    });
+    if (slot.regState) slot.regState.sheetSync = r.sheetSync || { saved: Boolean(r.ok) };
+    renderSpcStModal();
+    if (r.sheetSync?.saved) toast(`[${slot.label}] Đã lưu SPC_ST vào cột SPC_ST trên Google Sheet`);
+  } catch {}
 }
 
 function openSpcStModal(slot) {
@@ -2687,6 +2721,8 @@ function openSpcStModal(slot) {
   if (!$('spcStModal').open) $('spcStModal').showModal();
   if (!d.spc_st && !slot._fetchingSt && (d.phone || d.username) && d.password) {
     fetchSpcStForSlot(slot, false);
+  } else if (d.spc_st && !slot.regState?.sheetSync?.saved) {
+    saveExistingSpcStToSheet(slot, d);
   }
 }
 
@@ -2749,9 +2785,12 @@ async function fetchSpcStForSlot(slot, force = false, manualInput = '') {
       slot.regState = {
         pending: false,
         itemId: existing.id,
+        apiCreatedAt: existing.apiCreatedAt || mergedData.timeCreated || existing.createdAt || '',
+        createdAt: existing.createdAt || existing.updatedAt,
         updatedAt: existing.updatedAt,
         data: mergedData,
         sheet: existing.sheet || null,
+        sheetSync: res.sheetSync || null,
         ivs: null,
         stError: '',
       };
@@ -2760,9 +2799,10 @@ async function fetchSpcStForSlot(slot, force = false, manualInput = '') {
       renderRegHistory(slot);
     } else {
       upsertRegHistoryItem(slot, mergedData, null);
+      if (slot.regState) slot.regState.sheetSync = res.sheetSync || null;
     }
     slot.logln(`✔ Đã lấy SPC_ST cho ${mergedData.phone || mergedData.username || 'acc'}`, 'ok');
-    toast(`[${slot.label}] Đã lấy Cookie SPC_ST thành công!`);
+    toast(res.sheetSync?.saved ? `[${slot.label}] Đã lấy & lưu SPC_ST vào Google Sheet!` : `[${slot.label}] Đã lấy Cookie SPC_ST thành công!`);
   } catch (e) {
     if (slot.regState) slot.regState.stError = e.message;
     renderRegResult(slot);
@@ -2808,9 +2848,12 @@ async function selectLoginIvs(slot, method) {
           slot.regState = {
             pending: false,
             itemId: existing.id,
+            apiCreatedAt: existing.apiCreatedAt || mergedData.timeCreated || existing.createdAt || '',
+            createdAt: existing.createdAt || existing.updatedAt,
             updatedAt: existing.updatedAt,
             data: mergedData,
             sheet: existing.sheet || null,
+            sheetSync: st.sheetSync || null,
             ivs: null,
             stError: '',
           };
@@ -2820,9 +2863,10 @@ async function selectLoginIvs(slot, method) {
           renderSpcStModal();
         } else {
           upsertRegHistoryItem(slot, mergedData, null);
+          if (slot.regState) slot.regState.sheetSync = st.sheetSync || null;
           renderSpcStModal();
         }
-        toast(`[${slot.label}] Đã lấy Cookie SPC_ST thành công!`);
+        toast(st.sheetSync?.saved ? `[${slot.label}] Đã lấy & lưu SPC_ST vào Google Sheet!` : `[${slot.label}] Đã lấy Cookie SPC_ST thành công!`);
         return;
       }
       if (st.status && st.status !== 'pending') {
