@@ -2938,7 +2938,7 @@ function selectRegHistoryItem(slot, itemId) {
   post('/api/reg-acc/select', { slotKey: slot.key, id: item.id }).catch(() => {});
 }
 
-function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null) {
+function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null, preserveSelection = true) {
   const now = Date.now();
   const item = serverItem && serverItem.id
     ? { ...serverItem, sentUser: Boolean(serverItem.sentUser), sentPass: Boolean(serverItem.sentPass) }
@@ -2954,16 +2954,22 @@ function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null) {
         sentPass: false,
       };
   slot.regHistory = [item, ...(slot.regHistory || []).filter((x) => x.id !== item.id)];
-  slot.regSelectedId = item.id;
-  slot.regState = {
-    pending: false,
-    itemId: item.id,
-    apiCreatedAt: item.apiCreatedAt || item.data?.timeCreated || item.createdAt || now,
-    createdAt: item.createdAt || now,
-    updatedAt: item.updatedAt || now,
-    data: item.data,
-    sheet: item.sheet || null,
-  };
+  const prevSelId = slot.regSelectedId || slot.regState?.itemId || '';
+  const keepExisting = preserveSelection && Boolean(prevSelId && prevSelId !== item.id && slot.regHistory.some((x) => x.id === prevSelId));
+  if (keepExisting) {
+    if (slot.regState) slot.regState.pending = false;
+  } else {
+    slot.regSelectedId = item.id;
+    slot.regState = {
+      pending: false,
+      itemId: item.id,
+      apiCreatedAt: item.apiCreatedAt || item.data?.timeCreated || item.createdAt || now,
+      createdAt: item.createdAt || now,
+      updatedAt: item.updatedAt || now,
+      data: item.data,
+      sheet: item.sheet || null,
+    };
+  }
   saveSlotRegStoreLocal(slot);
   renderRegResult(slot);
   renderRegHistory(slot);
@@ -3102,7 +3108,7 @@ function renderRegHistory(slot) {
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>SĐT</th><th>User</th><th>Pass</th><th>Máy</th><th>Thời gian</th><th>Status</th><th>Chọn</th></tr></thead>
+        <thead><tr><th>Chọn</th><th>SĐT</th><th>User</th><th>Pass</th><th>Máy</th><th>Thời gian</th><th>Status</th></tr></thead>
         <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
@@ -3114,13 +3120,13 @@ function renderRegHistory(slot) {
     <table class="reg-hist-tbl">
       <thead>
         <tr>
+          <th>Chọn</th>
           <th>SĐT</th>
           <th>User</th>
           <th>Pass</th>
           <th>Máy</th>
           <th>Thời gian</th>
           <th>Status</th>
-          <th>Chọn</th>
         </tr>
       </thead>
       <tbody>
@@ -3134,6 +3140,9 @@ function renderRegHistory(slot) {
             : '—';
           return `
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
+              <td>
+                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Đang chọn' : 'Chọn'}</button>
+              </td>
               <td class="mono"><b>${esc(d.phone || d.username || '—')}</b></td>
               <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
               <td class="mono small reg-hist-cell-trunc mute" title="${esc(d.password || '')}">${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
@@ -3144,9 +3153,6 @@ function renderRegHistory(slot) {
                   <input type="checkbox" ${done ? 'checked' : ''} disabled>
                   <span>${done ? 'Đã làm' : 'Chưa làm'}</span>
                 </label>
-              </td>
-              <td>
-                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Đang chọn' : 'Chọn'}</button>
               </td>
             </tr>
           `;
@@ -3481,7 +3487,7 @@ async function selectLoginIvs(slot, method) {
           renderRegHistory(slot);
           renderSpcStModal();
         } else {
-          upsertRegHistoryItem(slot, mergedData, null);
+          upsertRegHistoryItem(slot, mergedData, null, null, false);
           if (slot.regState) slot.regState.sheetSync = st.sheetSync || null;
           renderSpcStModal();
         }

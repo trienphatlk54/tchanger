@@ -170,7 +170,7 @@ function addRegHistoryItem(slotKey, data, sheet = null, jobId = '', apiMeta = {}
     if (sheet) dup.sheet = sheet;
     if (jobId) dup.jobId = jobId;
     dup.updatedAt = now;
-    regStore.selectedBySlot[slotKey] = dup.id;
+    if (!regStore.selectedBySlot[slotKey]) regStore.selectedBySlot[slotKey] = dup.id;
     persistRegStore();
     return dup;
   }
@@ -190,7 +190,7 @@ function addRegHistoryItem(slotKey, data, sheet = null, jobId = '', apiMeta = {}
   list.unshift(item);
   if (list.length > 1000) list.length = 1000;
   regStore.historyBySlot[slotKey] = list;
-  regStore.selectedBySlot[slotKey] = id;
+  if (!regStore.selectedBySlot[slotKey]) regStore.selectedBySlot[slotKey] = id;
   persistRegStore();
   return item;
 }
