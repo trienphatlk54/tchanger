@@ -409,8 +409,8 @@ class PhoneSlot {
                   <div class="reg-row1">
                     <select id="${k}-regProvider" aria-label="Cổng SMS"></select>
                     <select id="${k}-regPlatform" aria-label="Nền tảng tạo account">
-                      <option value="mobile" selected>Mobile (1.5 cr)</option>
-                      <option value="web">Web (1 cr)</option>
+                      <option value="web" selected>Web (1 cr)</option>
+                      <option value="mobile">Mobile (1.5 cr)</option>
                     </select>
                     <label class="small mute nowrap" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;flex:0 0 auto">
                       <input type="checkbox" id="${k}-regBackSo" checked> Back số
