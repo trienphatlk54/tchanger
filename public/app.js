@@ -1352,7 +1352,7 @@ class PhoneSlot {
     for (const node of tbody.querySelectorAll('[data-act]')) {
       node.addEventListener('click', () => this.handleBackupAct(node.dataset.act, Number(node.dataset.bid)));
     }
-    fitThreeRowsScrollWrap(tbody.closest('.q-bk-wrap'), tbody);
+    fitRowsScrollWrap(tbody.closest('.q-bk-wrap'), tbody, null, 3);
   }
 
   highlightCurrentRowInTable(target = 'bk') {
@@ -1459,7 +1459,11 @@ class PhoneSlot {
       : b.hasProfile && b.hasData ? 'Đầy đủ'
       : b.hasProfile ? 'Chỉ định danh'
       : b.hasData ? 'Chỉ dữ liệu' : 'Trống';
-    return `<tr>
+    const rowCls = [
+      Number(b.restoreCount || 0) !== 0 ? 'bk-row-used' : '',
+      isOnMachine ? 'bk-row-current' : '',
+    ].filter(Boolean).join(' ');
+    return `<tr${rowCls ? ` class="${rowCls}"` : ''}>
       <th><div>${esc(b.name)}</div><div class="small mute">${esc(dt(b.createdAt))}</div>${b.shopeeUser ? `<div class="small mute">Shopee: ${esc(b.shopeeUser)}</div>` : ''}</th>
       <td class="mono small nowrap">${esc(b.serial || '—')}</td>
       <td class="nowrap">${esc(b.model || '—')}${b.android ? `<div class="small mute">A${esc(b.android)}</div>` : ''}</td>
@@ -2048,11 +2052,11 @@ async function boot() {
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
 }
 
-function fitThreeRowsScrollWrap(wrap, tbody, thead = null) {
+function fitRowsScrollWrap(wrap, tbody, thead = null, maxRows = 3) {
   if (!wrap || !tbody) return;
   requestAnimationFrame(() => {
     const rows = Array.from(tbody.querySelectorAll('tr')).filter((r) => !r.querySelector('td[colspan]'));
-    if (rows.length <= 3) {
+    if (rows.length <= maxRows) {
       wrap.style.maxBlockSize = '';
       return;
     }
@@ -2060,7 +2064,7 @@ function fitThreeRowsScrollWrap(wrap, tbody, thead = null) {
     const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
       + (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
     const headH = thead ? thead.getBoundingClientRect().height : 0;
-    const rowsH = rows.slice(0, 3).reduce((sum, r) => sum + r.getBoundingClientRect().height, 0);
+    const rowsH = rows.slice(0, maxRows).reduce((sum, r) => sum + r.getBoundingClientRect().height, 0);
     if (rowsH > 0) wrap.style.maxBlockSize = `${Math.ceil(headH + rowsH + pad)}px`;
   });
 }
@@ -2071,9 +2075,9 @@ window.addEventListener('resize', () => {
   _refitTimer = setTimeout(() => {
     for (const s of appState.slots.values()) {
       const qTbody = s.el('qBkList');
-      fitThreeRowsScrollWrap(qTbody?.closest('.q-bk-wrap'), qTbody);
+      fitRowsScrollWrap(qTbody?.closest('.q-bk-wrap'), qTbody, null, 3);
       const hBox = s.el('regHistBox');
-      fitThreeRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'));
+      fitRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'), 5);
     }
   }, 120);
 });
@@ -2236,6 +2240,8 @@ function applyServerRegHistoryPayload(j) {
           s.regState = {
             pending: false,
             itemId: picked.id,
+            apiCreatedAt: picked.apiCreatedAt || picked.data?.timeCreated || picked.createdAt || '',
+            createdAt: picked.createdAt || picked.updatedAt || Date.now(),
             updatedAt: picked.updatedAt || picked.createdAt || Date.now(),
             data: picked.data,
             sheet: picked.sheet || null,
@@ -2308,6 +2314,12 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
   }
 }
 
+function regApiCreatedAt(src, data = null) {
+  const d = data || src?.data || {};
+  return d.timeCreated || d.createdAt || d.created_at || d.time || d.ctime
+    || src?.apiCreatedAt || src?.createdAt || src?.updatedAt || '';
+}
+
 function selectRegHistoryItem(slot, itemId) {
   const item = slot.regHistory.find((x) => x.id === itemId);
   if (!item) return;
@@ -2315,6 +2327,8 @@ function selectRegHistoryItem(slot, itemId) {
   slot.regState = {
     pending: false,
     itemId: item.id,
+    apiCreatedAt: item.apiCreatedAt || item.data?.timeCreated || item.createdAt || '',
+    createdAt: item.createdAt || item.updatedAt || Date.now(),
     updatedAt: item.updatedAt || item.createdAt || Date.now(),
     data: item.data,
     sheet: item.sheet || null,
@@ -2332,6 +2346,7 @@ function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null) {
     : {
         id: `reg_${now}_${Math.random().toString(36).slice(2, 7)}`,
         slotKey: slot.key,
+        apiCreatedAt: data?.timeCreated || data?.createdAt || now,
         createdAt: now,
         updatedAt: now,
         data,
@@ -2344,6 +2359,8 @@ function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null) {
   slot.regState = {
     pending: false,
     itemId: item.id,
+    apiCreatedAt: item.apiCreatedAt || item.data?.timeCreated || item.createdAt || now,
+    createdAt: item.createdAt || now,
     updatedAt: item.updatedAt || now,
     data: item.data,
     sheet: item.sheet || null,
@@ -2380,6 +2397,8 @@ function renderRegResult(slot) {
   ` : '';
 
   const stErrHtml = '';
+  const createdRaw = regApiCreatedAt(st, d);
+  const createdStr = createdRaw ? dt(createdRaw) : '—';
   box.innerHTML = `
     ${statusHtml}
     <div class="reg-active-wrap scroller">
@@ -2387,9 +2406,9 @@ function renderRegResult(slot) {
         <thead>
           <tr>
             <th>SĐT</th>
-            <th>Mật khẩu</th>
             <th>Username</th>
-            <th>Dòng acc</th>
+            <th>Mật khẩu</th>
+            <th>Time Created</th>
             <th>Cookie</th>
             <th>Cookie SPC_ST</th>
           </tr>
@@ -2404,21 +2423,18 @@ function renderRegResult(slot) {
             </td>
             <td>
               <div class="reg-cell-stack">
-                <span class="mono">${esc(d.password || '—')}</span>
-                ${d.password ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="password">Copy</button><button type="button" class="btn xs ghost" data-rsend="password">Gửi</button></div>` : ''}
-              </div>
-            </td>
-            <td>
-              <div class="reg-cell-stack">
                 <span class="mono">${esc(d.username || '—')}</span>
                 ${d.username ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="username">Copy</button><button type="button" class="btn xs ghost" data-rsend="username">Gửi</button></div>` : ''}
               </div>
             </td>
             <td>
               <div class="reg-cell-stack">
-                <span class="mono mute" title="${esc(d.accountLine || '')}">${esc(trunc(d.accountLine, 18))}</span>
-                ${d.accountLine ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="accountLine">Copy</button></div>` : ''}
+                <span class="mono">${esc(d.password || '—')}</span>
+                ${d.password ? `<div class="reg-cell-btns"><button type="button" class="btn xs soft" data-rcopy="password">Copy</button><button type="button" class="btn xs ghost" data-rsend="password">Gửi</button></div>` : ''}
               </div>
+            </td>
+            <td>
+              <span class="small mute">${esc(createdStr)}</span>
             </td>
             <td>
               <div class="reg-cell-stack">
@@ -2459,8 +2475,8 @@ function renderRegHistory(slot) {
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Tài khoản</th><th>User / Pass</th><th>Status</th><th>Chọn</th></tr></thead>
-        <tbody><tr><td colspan="4" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
+        <thead><tr><th>Tài khoản</th><th>User / Pass</th><th>Thời gian tạo</th><th>Status</th><th>Chọn</th></tr></thead>
+        <tbody><tr><td colspan="5" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
     box.style.maxBlockSize = '';
@@ -2472,7 +2488,8 @@ function renderRegHistory(slot) {
       <thead>
         <tr>
           <th>Tài khoản</th>
-          <th>Username / Pass</th>
+          <th>User / Pass</th>
+          <th>Thời gian tạo</th>
           <th>Status</th>
           <th>Thao tác</th>
         </tr>
@@ -2482,15 +2499,18 @@ function renderRegHistory(slot) {
           const d = it.data || {};
           const done = Boolean(it.sentUser && it.sentPass);
           const picked = it.id === slot.regSelectedId;
+          const apiTime = regApiCreatedAt(it, d);
           return `
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
               <td class="nowrap">
                 <div class="mono"><b>${esc(d.phone || d.username || '—')}</b></div>
-                <div class="small mute">${esc(dt(it.createdAt || it.updatedAt))}</div>
               </td>
               <td class="mono small">
                 <div>${esc(d.username || '—')} ${it.sentUser ? '✓' : ''}</div>
                 <div class="mute">${esc(d.password || '—')} ${it.sentPass ? '✓' : ''}</div>
+              </td>
+              <td class="small mute">
+                ${apiTime ? esc(dt(apiTime)) : '—'}
               </td>
               <td class="nowrap">
                 <label class="reg-st-badge ${done ? 'bad' : 'ok'}">
@@ -2511,7 +2531,7 @@ function renderRegHistory(slot) {
   for (const btn of box.querySelectorAll('[data-reg-pick]')) {
     btn.addEventListener('click', () => selectRegHistoryItem(slot, btn.dataset.regPick));
   }
-  fitThreeRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'));
+  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5);
 }
 
 let _spcStModalBound = false;

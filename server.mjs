@@ -100,20 +100,35 @@ function persistRegStore() {
   } catch {}
 }
 
-function addRegHistoryItem(slotKey, data, sheet = null, jobId = '') {
+function resolveRegApiTime(j = {}, data = {}, serverDate = '') {
+  const raw = (data && (data.timeCreated || data.createdAt || data.created_at || data.time || data.ctime))
+    || (j && (j.timeCreated || j.createdAt || j.created_at || j.timestamp || j.time))
+    || '';
+  if (raw) return raw;
+  if (serverDate) {
+    const parsed = new Date(serverDate);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function addRegHistoryItem(slotKey, data, sheet = null, jobId = '', apiMeta = {}) {
   if (!slotKey || !data) return null;
+  const apiTime = resolveRegApiTime(apiMeta.j, data, apiMeta.serverDate);
+  const enrichedData = { ...data, timeCreated: data.timeCreated || apiTime };
   const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
   const dup = list.find((x) => {
     if (jobId && x.jobId && x.jobId === jobId) return true;
     const xd = x.data || {};
     return Boolean(
-      (data.phone && xd.phone && data.phone === xd.phone && data.username === xd.username) ||
-      (data.accountLine && xd.accountLine && data.accountLine === xd.accountLine)
+      (enrichedData.phone && xd.phone && enrichedData.phone === xd.phone && enrichedData.username === xd.username) ||
+      (enrichedData.accountLine && xd.accountLine && enrichedData.accountLine === xd.accountLine)
     );
   });
   const now = Date.now();
   if (dup) {
-    dup.data = { ...(dup.data || {}), ...data };
+    dup.data = { ...enrichedData, ...(dup.data || {}), timeCreated: dup.data?.timeCreated || apiTime };
+    if (!dup.apiCreatedAt) dup.apiCreatedAt = apiTime;
     if (sheet) dup.sheet = sheet;
     if (jobId) dup.jobId = jobId;
     dup.updatedAt = now;
@@ -126,9 +141,10 @@ function addRegHistoryItem(slotKey, data, sheet = null, jobId = '') {
     id,
     slotKey,
     jobId: jobId || undefined,
+    apiCreatedAt: apiTime,
     createdAt: now,
     updatedAt: now,
-    data,
+    data: enrichedData,
     sheet: sheet || null,
     sentUser: false,
     sentPass: false,
@@ -167,6 +183,7 @@ function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) 
             id: itId,
             slotKey: sk,
             jobId: rawIt.jobId || undefined,
+            apiCreatedAt: rawIt.apiCreatedAt || rawIt.data?.timeCreated || rawIt.data?.createdAt || undefined,
             createdAt: Number(rawIt.createdAt) || Date.now(),
             updatedAt: Number(rawIt.updatedAt) || Number(rawIt.createdAt) || Date.now(),
             data: rawIt.data,
@@ -221,7 +238,7 @@ function watchPendingRegJob(jobId, slotKey) {
         const j = up.json || {};
         if (!j.pending) {
           if (j.ok && j.data) {
-            addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId);
+            addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId, { j, serverDate: up.serverDate });
           }
           break;
         }
@@ -733,7 +750,7 @@ async function pandaFetch(apiPath) {
   const text = await r.text();
   let json = null;
   try { json = JSON.parse(text); } catch {}
-  return { status: r.status, ok: r.ok, json, text };
+  return { status: r.status, ok: r.ok, json, text, serverDate: r.headers.get('date') || '' };
 }
 
 async function vubelFetch(apiPath, method = 'GET', bodyObj = null) {
@@ -754,7 +771,7 @@ async function vubelFetch(apiPath, method = 'GET', bodyObj = null) {
   const text = await r.text();
   let json = null;
   try { json = JSON.parse(text); } catch {}
-  return { status: r.status, ok: r.ok, json, text };
+  return { status: r.status, ok: r.ok, json, text, serverDate: r.headers.get('date') || '' };
 }
 
 const VUBEL_SMS_KEY_MAP = {
@@ -1135,14 +1152,14 @@ const server = http.createServer(async (req, res) => {
       if (j.pending && j.jobId && slotKey) {
         watchPendingRegJob(j.jobId, slotKey);
       } else if (!j.pending && j.data && slotKey) {
-        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '');
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
       }
       return sendJson(res, 200, {
         ok: true,
         pending: Boolean(j.pending),
         jobId: j.jobId || null,
         status: j.status || null,
-        data: j.data || null,
+        data: savedItem?.data || j.data || null,
         sheet: j.sheet || null,
         item: savedItem,
         msg: maskBrandText(j.message || ''),
@@ -1168,7 +1185,7 @@ const server = http.createServer(async (req, res) => {
       }
       let savedItem = null;
       if (!j.pending && j.ok && j.data && slotKey) {
-        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId);
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId, { j, serverDate: up.serverDate });
       }
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
@@ -1179,7 +1196,7 @@ const server = http.createServer(async (req, res) => {
         message: maskBrandText(j.message || ''),
         error: j.error || '',
         msg: maskBrandText(j.message || j.msg || j.error || ''),
-        data: j.data || null,
+        data: savedItem?.data || j.data || null,
         sheet: j.sheet || null,
         item: savedItem,
       });
