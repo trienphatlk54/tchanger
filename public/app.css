@@ -827,6 +827,12 @@ table.reg-tbl .btn.xs {
   font-size: 10px;
   white-space: nowrap;
 }
+table.reg-tbl .btn.xs.reg-approve-on {
+  background: color-mix(in srgb, var(--ok) 24%, var(--card));
+  color: var(--ok);
+  border-color: var(--ok);
+  font-weight: 700;
+}
 
 table.reg-tbl td.reg-send-cell {
   cursor: pointer;

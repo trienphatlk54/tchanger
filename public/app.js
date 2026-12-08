@@ -2987,6 +2987,16 @@ function renderRegResult(slot) {
   const stErrHtml = '';
   const createdRaw = regApiCreatedAt(st, d);
   const createdStr = createdRaw ? dt(createdRaw) : '—';
+  const apKey = itemId || d.phone || d.username || '';
+  const ap = (slot._autoApprove && slot._autoApprove.key === apKey) ? slot._autoApprove : null;
+  const apBtnCls = ap?.active ? 'btn xs reg-approve-on' : 'btn xs soft';
+  const apBtnLabel = ap?.enabling
+    ? '⏳ Đang bật…'
+    : (ap?.active ? (ap.approvedCount > 0 ? `✓ Auto (${ap.approvedCount})` : '✓ Đang duyệt') : 'Login Approved');
+  const apBtnTitle = ap?.active
+    ? 'Đã bật xác minh mật khẩu điện tử — đang tự động phê duyệt mọi yêu cầu đăng nhập (Click để tắt)'
+    : 'Bật xác minh mật khẩu điện tử & tự động phê duyệt tất cả yêu cầu đăng nhập';
+
   box.innerHTML = `
     ${statusHtml}
     <div class="reg-active-wrap scroller">
@@ -2997,6 +3007,7 @@ function renderRegResult(slot) {
             <th>Username</th>
             <th>Mật khẩu</th>
             <th>Time Created</th>
+            <th>Login Approved</th>
             <th>Cookie SPC_ST</th>
           </tr>
         </thead>
@@ -3013,6 +3024,9 @@ function renderRegResult(slot) {
             </td>
             <td>
               <span class="small mute">${esc(createdStr)}</span>
+            </td>
+            <td>
+              <button type="button" class="${apBtnCls}" data-reg-approve title="${esc(apBtnTitle)}"${ap?.enabling ? ' disabled' : ''}>${esc(apBtnLabel)}</button>
             </td>
             <td>
               <button type="button" class="btn xs" data-reg-fetch-st>${slot._fetchingSt ? '⏳ Đang lấy…' : 'Lấy SPC_ST'}</button>
@@ -3039,6 +3053,7 @@ function renderRegResult(slot) {
       }
     });
   }
+  box.querySelector('[data-reg-approve]')?.addEventListener('click', () => toggleRegAutoApprove(slot));
   box.querySelector('[data-reg-fetch-st]')?.addEventListener('click', () => openSpcStModal(slot));
   if (appState.spcStModalSlotKey === slot.key && $('spcStModal')?.open) renderSpcStModal();
 }
@@ -3456,6 +3471,114 @@ async function selectLoginIvs(slot, method) {
     renderSpcStModal();
     toast(`[${slot.label}] ${e.message}`, true);
   }
+}
+
+function stopRegAutoApprove(slot, notify = false) {
+  const cur = slot?._autoApprove;
+  if (!cur) return;
+  cur.stopped = true;
+  if (cur.timer) clearTimeout(cur.timer);
+  slot._autoApprove = null;
+  renderRegResult(slot);
+  if (notify) toast(`[${slot.label}] Đã tắt tự động phê duyệt đăng nhập`);
+}
+
+async function toggleRegAutoApprove(slot) {
+  const st = slot.regState || {};
+  const d = st.data || {};
+  const itemId = st.itemId || slot.regSelectedId || '';
+  const apKey = itemId || d.phone || d.username || '';
+
+  if (slot._autoApprove && slot._autoApprove.key === apKey && slot._autoApprove.active) {
+    stopRegAutoApprove(slot, true);
+    return;
+  }
+  if (slot._autoApprove?.enabling) return;
+
+  const hasCred = Boolean(d.cookie_vubel || d.spc_st || d.accountLine || ((d.phone || d.username || d.email) && d.password));
+  if (!hasCred) {
+    toast(`[${slot.label}] Chưa có Cookie SPC_ST hoặc thông tin tài khoản để bật Login Approved`, true);
+    return;
+  }
+
+  stopRegAutoApprove(slot, false);
+  const ap = {
+    key: apKey,
+    itemId,
+    enabling: true,
+    active: false,
+    approvedCount: 0,
+    errCount: 0,
+    timer: null,
+    stopped: false,
+    startedAt: Date.now(),
+  };
+  slot._autoApprove = ap;
+  if (slot.regState) slot.regState.errorMsg = '';
+  renderRegResult(slot);
+
+  const creds = {
+    slotKey: slot.key,
+    itemId,
+    cookie_vubel: d.cookie_vubel || '',
+    spc_st: d.spc_st || '',
+    spc_f: d.spc_f || '',
+    phone: d.phone || '',
+    username: d.username || '',
+    password: d.password || '',
+    input: (!d.cookie_vubel && !d.spc_st && d.accountLine) ? d.accountLine : '',
+  };
+
+  try {
+    const enRes = await post('/api/reg-acc/device-enable', creds);
+    if (ap.stopped || slot._autoApprove !== ap) return;
+    ap.enabling = false;
+    ap.active = true;
+    renderRegResult(slot);
+    const devLabel = enRes.deviceName ? ` (${enRes.deviceName})` : '';
+    toast(`[${slot.label}] ✔ Đã bật xác minh mật khẩu điện tử${devLabel} — tự động duyệt đăng nhập`);
+  } catch (e) {
+    if (ap.stopped || slot._autoApprove !== ap) return;
+    slot._autoApprove = null;
+    if (slot.regState) slot.regState.errorMsg = e.message;
+    renderRegResult(slot);
+    toast(`[${slot.label}] ${e.message}`, true);
+    return;
+  }
+
+  const runLoop = async () => {
+    if (ap.stopped || slot._autoApprove !== ap) return;
+    if (Date.now() - ap.startedAt > 10 * 60 * 1000) {
+      stopRegAutoApprove(slot, false);
+      toast(`[${slot.label}] Hết thời gian tự động phê duyệt (10 phút) — bấm lại nếu cần`);
+      return;
+    }
+    try {
+      const r = await post('/api/reg-acc/device-approve', creds);
+      if (ap.stopped || slot._autoApprove !== ap) return;
+      ap.errCount = 0;
+      const hit = Number(r.success || 0);
+      if (hit > 0) {
+        ap.approvedCount += hit;
+        renderRegResult(slot);
+        toast(`[${slot.label}] ✔ Đã tự động phê duyệt ${hit}/${r.total || hit} yêu cầu đăng nhập!`);
+      }
+    } catch (e) {
+      if (ap.stopped || slot._autoApprove !== ap) return;
+      ap.errCount += 1;
+      if (ap.errCount >= 5) {
+        stopRegAutoApprove(slot, false);
+        if (slot.regState) slot.regState.errorMsg = e.message;
+        renderRegResult(slot);
+        toast(`[${slot.label}] Dừng tự động duyệt: ${e.message}`, true);
+        return;
+      }
+    }
+    if (!ap.stopped && slot._autoApprove === ap) {
+      ap.timer = setTimeout(runLoop, 3500);
+    }
+  };
+  runLoop();
 }
 
 async function startRegAcc(slot) {

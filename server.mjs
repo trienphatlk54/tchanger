@@ -313,6 +313,46 @@ function mergeRegLoginData(slotKey, loginData, itemId = null) {
   return item;
 }
 
+function buildShopeeAuthPayload(body = {}) {
+  const slotKey = String(body.slotKey || '').trim();
+  const itemId = String(body.itemId || '').trim();
+  const list = (slotKey && Array.isArray(regStore.historyBySlot[slotKey])) ? regStore.historyBySlot[slotKey] : [];
+  const targetId = itemId || (slotKey && regStore.selectedBySlot[slotKey]) || '';
+  const savedItem = (targetId && list.find((x) => x.id === targetId)) || null;
+  const sd = savedItem?.data || {};
+
+  const cookieVubel = String(body.cookie_vubel || sd.cookie_vubel || '').trim();
+  const spcSt = String(body.spc_st || sd.spc_st || '').trim();
+  const spcF = String(body.spc_f || sd.spc_f || '').trim();
+  const phone = String(body.phone || sd.phone || '').trim();
+  const username = String(body.username || sd.username || '').trim();
+  const email = String(body.email || sd.email || '').trim();
+  const password = String(body.password || sd.password || '');
+  const rawInput = String(body.input || '').trim();
+
+  const payload = {};
+  if (cookieVubel) payload.cookie_vubel = cookieVubel;
+  if (spcSt) payload.spc_st = spcSt;
+  if (spcF) {
+    payload.spc_f = spcF;
+    payload.fingerprint = spcF;
+    payload.dfp = spcF;
+  }
+  if (rawInput) {
+    payload.input = rawInput;
+  } else if (!cookieVubel && spcSt) {
+    payload.input = spcSt.startsWith('SPC_ST=') ? spcSt : `SPC_ST=${spcSt}`;
+  } else if (!cookieVubel && !spcSt && sd.accountLine) {
+    payload.input = String(sd.accountLine).trim();
+  }
+  if (phone) payload.phone = phone;
+  else if (username) payload.username = username;
+  else if (email) payload.email = email;
+  if (password) payload.password = password;
+  if (body.proxy && String(body.proxy).trim()) payload.proxy = String(body.proxy).trim();
+  return payload;
+}
+
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -1624,6 +1664,108 @@ const server = http.createServer(async (req, res) => {
         data: j.data || null,
         sheetSync,
         msg: maskBrandText(j.message || j.data?.message || ''),
+      });
+    }
+
+    if (p === '/api/reg-acc/device-enable' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const payload = buildShopeeAuthPayload(body);
+      if (!payload.cookie_vubel && !payload.spc_st && !payload.input && !(payload.phone || payload.username || payload.email)) {
+        return sendJson(res, 400, { ok: false, msg: 'Chưa có Cookie (SPC_ST / cookie_vubel) hoặc tài khoản để bật xác minh' });
+      }
+      const up = await vubelFetch('/shopee/device/pending', 'POST', {
+        ...payload,
+        only_enable: true,
+        action: 'enable',
+      });
+      const j = up.json || {};
+      if (!up.ok || j.ok === false) {
+        return sendJson(res, up.status || 502, {
+          ok: false,
+          error: j.error || '',
+          msg: maskBrandText(j.message || j.msg || j.error || `Không thể bật xác minh bằng mật khẩu điện tử (${up.status})`),
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        account: j.data?.account || '',
+        deviceName: j.data?.deviceName || '',
+        data: j.data || null,
+        msg: maskBrandText(j.data?.message || j.message || 'Đã bật xác minh bằng mật khẩu điện tử'),
+      });
+    }
+
+    if (p === '/api/reg-acc/device-approve' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const payload = buildShopeeAuthPayload(body);
+      if (!payload.cookie_vubel && !payload.spc_st && !payload.input && !(payload.phone || payload.username || payload.email)) {
+        return sendJson(res, 400, { ok: false, msg: 'Chưa có Cookie (SPC_ST / cookie_vubel) hoặc tài khoản để phê duyệt đăng nhập' });
+      }
+      const up = await vubelFetch('/verify/device', 'POST', {
+        ...payload,
+        decision: 'approve',
+        action: 'approve',
+      });
+      const j = up.json || {};
+      if (up.ok && j.ok !== false) {
+        return sendJson(res, 200, {
+          ok: true,
+          account: j.data?.account || '',
+          total: Number(j.data?.total ?? 0),
+          success: Number(j.data?.success ?? 0),
+          failed: Number(j.data?.failed ?? 0),
+          results: Array.isArray(j.data?.results) ? j.data.results : [],
+          msg: maskBrandText(j.data?.message || j.message || ''),
+        });
+      }
+      // Fallback to two-step /shopee/device/pending + /shopee/device/approve if /verify/device is unavailable
+      if (up.status === 404 || up.status === 405) {
+        const pUp = await vubelFetch('/shopee/device/pending', 'POST', payload);
+        const pj = pUp.json || {};
+        if (!pUp.ok || pj.ok === false) {
+          return sendJson(res, pUp.status || 502, {
+            ok: false,
+            msg: maskBrandText(pj.message || pj.msg || pj.error || `Không kiểm tra được yêu cầu đăng nhập (${pUp.status})`),
+          });
+        }
+        const devices = Array.isArray(pj.data?.devices) ? pj.data.devices : [];
+        let success = 0;
+        let failed = 0;
+        const results = [];
+        for (const dev of devices) {
+          const tok = dev?.token || dev?.sessionId;
+          if (!tok) continue;
+          const apPayload = { ...payload, token: tok, decision: 'approve' };
+          if (dev.dfp) { apPayload.dfp = dev.dfp; apPayload.fingerprint = dev.dfp; }
+          const aUp = await vubelFetch('/shopee/device/approve', 'POST', apPayload);
+          if (aUp.ok && aUp.json?.ok !== false) {
+            success += 1;
+            results.push({ token: tok, status: 'approved', deviceName: dev.deviceName || '' });
+          } else {
+            failed += 1;
+            results.push({ token: tok, status: 'failed', deviceName: dev.deviceName || '' });
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          account: pj.data?.account || '',
+          total: devices.length,
+          success,
+          failed,
+          results,
+          msg: maskBrandText(pj.data?.message || ''),
+        });
+      }
+      return sendJson(res, up.status || 502, {
+        ok: false,
+        error: j.error || '',
+        msg: maskBrandText(j.message || j.msg || j.error || `Phê duyệt đăng nhập thất bại (${up.status})`),
       });
     }
 
