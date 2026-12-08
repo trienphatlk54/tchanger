@@ -59,31 +59,80 @@ const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
 
 const pandaRotateMeta = new Map();
 const REG_SAVED_FILE = path.join(__dirname, '.reg-saved.json');
-let regSavedBySlot = {};
+let regStore = { historyBySlot: {}, selectedBySlot: {} };
 try {
   if (fs.existsSync(REG_SAVED_FILE)) {
     const raw = JSON.parse(fs.readFileSync(REG_SAVED_FILE, 'utf8'));
-    if (raw && typeof raw === 'object') regSavedBySlot = raw;
+    if (raw && typeof raw === 'object') {
+      if (raw.historyBySlot && typeof raw.historyBySlot === 'object') {
+        regStore.historyBySlot = raw.historyBySlot;
+        regStore.selectedBySlot = raw.selectedBySlot || {};
+      } else {
+        for (const [sk, rec] of Object.entries(raw)) {
+          if (rec && rec.data) {
+            const id = rec.id || `reg_${rec.updatedAt || Date.now()}`;
+            regStore.historyBySlot[sk] = [{
+              id,
+              slotKey: sk,
+              createdAt: rec.updatedAt || Date.now(),
+              updatedAt: rec.updatedAt || Date.now(),
+              data: rec.data,
+              sheet: rec.sheet || null,
+              sentUser: Boolean(rec.sentUser),
+              sentPass: Boolean(rec.sentPass),
+            }];
+            regStore.selectedBySlot[sk] = id;
+          }
+        }
+      }
+    }
   }
 } catch {}
 
-function persistRegSaved() {
+function persistRegStore() {
   try {
-    fs.writeFileSync(REG_SAVED_FILE, JSON.stringify(regSavedBySlot, null, 2), 'utf8');
+    fs.writeFileSync(REG_SAVED_FILE, JSON.stringify(regStore, null, 2), 'utf8');
   } catch {}
 }
 
-function setRegSaved(slotKey, record) {
-  if (!slotKey) return;
-  if (!record) delete regSavedBySlot[slotKey];
-  else regSavedBySlot[slotKey] = record;
-  persistRegSaved();
+function addRegHistoryItem(slotKey, data, sheet = null) {
+  if (!slotKey || !data) return null;
+  const now = Date.now();
+  const id = `reg_${now}_${crypto.randomBytes(3).toString('hex')}`;
+  const item = {
+    id,
+    slotKey,
+    createdAt: now,
+    updatedAt: now,
+    data,
+    sheet: sheet || null,
+    sentUser: false,
+    sentPass: false,
+  };
+  const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
+  list.unshift(item);
+  if (list.length > 200) list.length = 200;
+  regStore.historyBySlot[slotKey] = list;
+  regStore.selectedBySlot[slotKey] = id;
+  persistRegStore();
+  return item;
 }
 
-function mergeRegLoginData(slotKey, loginData) {
-  if (!slotKey || !loginData) return;
-  const prev = regSavedBySlot[slotKey] || { slotKey, data: {}, sheet: null };
-  const prevData = prev.data || {};
+function mergeRegLoginData(slotKey, loginData, itemId = null) {
+  if (!slotKey || !loginData) return null;
+  const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
+  const targetId = itemId || regStore.selectedBySlot[slotKey] || '';
+  let item = (targetId && list.find((x) => x.id === targetId)) || list[0] || null;
+  if (!item) {
+    return addRegHistoryItem(slotKey, {
+      username: loginData.account?.username || '',
+      phone: loginData.account?.phone || '',
+      spc_st: loginData.spc_st || '',
+      cookie_vubel: loginData.cookie_vubel || '',
+      cookie: loginData.cookie || '',
+    });
+  }
+  const prevData = item.data || {};
   const nextData = {
     ...prevData,
     spc_st: loginData.spc_st || prevData.spc_st || '',
@@ -92,13 +141,10 @@ function mergeRegLoginData(slotKey, loginData) {
   };
   if (loginData.account?.username && !nextData.username) nextData.username = loginData.account.username;
   if (loginData.account?.phone && !nextData.phone) nextData.phone = loginData.account.phone;
-  regSavedBySlot[slotKey] = {
-    ...prev,
-    slotKey,
-    updatedAt: Date.now(),
-    data: nextData,
-  };
-  persistRegSaved();
+  item.data = nextData;
+  item.updatedAt = Date.now();
+  persistRegStore();
+  return item;
 }
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -841,8 +887,46 @@ const server = http.createServer(async (req, res) => {
         sheetConnected: Boolean(d.sheet?.connected),
         sheetId: d.sheet?.sheetId || '',
         sheetTab: d.sheet?.sheetTab || '',
-        savedBySlot: regSavedBySlot,
+        historyBySlot: regStore.historyBySlot,
+        selectedBySlot: regStore.selectedBySlot,
       });
+    }
+
+    if (p === '/api/reg-acc/select' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const slotKey = String(body.slotKey || '').trim();
+      const id = String(body.id || '').trim();
+      if (!slotKey || !id) return sendJson(res, 400, { ok: false, msg: 'Thiếu slotKey hoặc id' });
+      const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
+      const found = list.find((x) => x.id === id);
+      if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
+      regStore.selectedBySlot[slotKey] = id;
+      persistRegStore();
+      return sendJson(res, 200, { ok: true, item: found });
+    }
+
+    if (p === '/api/reg-acc/mark-sent' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      const slotKey = String(body.slotKey || '').trim();
+      const id = String(body.id || '').trim();
+      const field = String(body.field || '').trim();
+      if (!slotKey || !id || !['username', 'password'].includes(field)) {
+        return sendJson(res, 400, { ok: false, msg: 'Tham số không hợp lệ' });
+      }
+      const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
+      const found = list.find((x) => x.id === id);
+      if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
+      if (field === 'username') found.sentUser = true;
+      if (field === 'password') found.sentPass = true;
+      found.updatedAt = Date.now();
+      persistRegStore();
+      return sendJson(res, 200, { ok: true, item: found });
     }
 
     if (p === '/api/reg-acc/sheet' && req.method === 'POST') {
@@ -878,7 +962,6 @@ const server = http.createServer(async (req, res) => {
       if (!provider) {
         return sendJson(res, 400, { ok: false, msg: 'Vui lòng chọn cổng SMS (provider)' });
       }
-      if (slotKey) setRegSaved(slotKey, null);
 
       const payload = {
         provider,
@@ -911,8 +994,9 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
         });
       }
+      let savedItem = null;
       if (!j.pending && j.data && slotKey) {
-        setRegSaved(slotKey, { slotKey, updatedAt: Date.now(), data: j.data, sheet: j.sheet || null });
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null);
       }
       return sendJson(res, 200, {
         ok: true,
@@ -921,6 +1005,7 @@ const server = http.createServer(async (req, res) => {
         status: j.status || null,
         data: j.data || null,
         sheet: j.sheet || null,
+        item: savedItem,
         msg: maskBrandText(j.message || ''),
       });
     }
@@ -942,8 +1027,9 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra tiến trình (${up.status})`),
         });
       }
+      let savedItem = null;
       if (!j.pending && j.ok && j.data && slotKey) {
-        setRegSaved(slotKey, { slotKey, updatedAt: Date.now(), data: j.data, sheet: j.sheet || null });
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null);
       }
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
@@ -956,6 +1042,7 @@ const server = http.createServer(async (req, res) => {
         msg: maskBrandText(j.message || j.msg || j.error || ''),
         data: j.data || null,
         sheet: j.sheet || null,
+        item: savedItem,
       });
     }
 
@@ -1002,7 +1089,8 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || 'Cần xác minh đăng nhập (IVS)'),
         });
       }
-      if (j.data && slotKey) mergeRegLoginData(slotKey, j.data);
+      const itemId = String(body.itemId || '').trim() || null;
+      if (j.data && slotKey) mergeRegLoginData(slotKey, j.data, itemId);
       return sendJson(res, 200, {
         ok: true,
         need_verify: false,
@@ -1042,6 +1130,7 @@ const server = http.createServer(async (req, res) => {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
       const sessionId = String(reqUrl.searchParams.get('sessionId') || '').trim();
       const slotKey = String(reqUrl.searchParams.get('slotKey') || '').trim();
+      const itemId = String(reqUrl.searchParams.get('itemId') || '').trim() || null;
       if (!sessionId) return sendJson(res, 400, { ok: false, msg: 'Thiếu sessionId' });
       const up = await vubelFetch(`/shopee/login/status?sessionId=${encodeURIComponent(sessionId)}`, 'GET');
       const j = up.json || {};
@@ -1051,7 +1140,7 @@ const server = http.createServer(async (req, res) => {
           msg: maskBrandText(j.message || j.msg || j.error || `Lỗi kiểm tra xác minh (${up.status})`),
         });
       }
-      if (j.status === 'success' && j.data && slotKey) mergeRegLoginData(slotKey, j.data);
+      if (j.status === 'success' && j.data && slotKey) mergeRegLoginData(slotKey, j.data, itemId);
       return sendJson(res, 200, {
         ok: Boolean(j.ok),
         status: j.status || '',

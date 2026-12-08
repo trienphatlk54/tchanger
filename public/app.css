@@ -542,17 +542,39 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   flex-wrap: wrap;
 }
 
+.q-bk-box {
+  padding: 7px 9px;
+  gap: 6px;
+}
+
+.table-wrapper.q-bk-wrap {
+  max-block-size: 205px;
+}
+
+.table-wrapper.q-bk-wrap table.bk:not(.rot-table) tr {
+  padding: 4px 7px;
+  gap: 2px 6px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
 .q-log-wrap {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .q-logbox {
-  height: 112px;
-  padding: 6px 9px;
+  height: 68px;
+  padding: 3px 8px;
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: 1.3;
+}
+.q-logbox > div {
+  padding: 1.5px 0;
+}
+.q-logbox > .sep {
+  margin: 2px 0;
 }
 
 /* Tạo Account mới (below Nhật ký gần đây) */
@@ -567,50 +589,166 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   flex-wrap: wrap;
 }
 
-.reg-grid {
-  display: grid;
-  grid-template-columns: minmax(105px, 1fr) minmax(92px, auto) minmax(110px, 1.2fr);
-  gap: 6px;
-}
-
-@media (max-width: 560px) {
-  .reg-grid { grid-template-columns: 1fr 1fr; }
-  .reg-grid input { grid-column: 1 / -1; }
-}
-
-.reg-grid select, .reg-grid input, .reg-row2 input {
-  padding: 5px 8px;
-  font-size: 12px;
+.reg-row1 {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
   min-width: 0;
 }
 
-.reg-row2 {
+.reg-row1 select {
+  padding: 4px 4px;
+  font-size: 11px;
+  height: 28px;
+  min-width: 0;
+  flex: 1 1 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.reg-row1 .reg-chk {
+  font-size: 11px;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.reg-row1 .btn.sm {
+  padding: 4px 8px;
+  font-size: 11px;
+  height: 28px;
+  white-space: nowrap;
+}
+
+.reg-status-bar {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.reg-result {
-  border-top: 1px dashed var(--line);
-  padding-top: 7px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.reg-active-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  min-block-size: 62px;
+  max-block-size: 140px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
 }
 
-.reg-kv {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 8px;
+table.reg-tbl {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 10.5px;
+}
+
+table.reg-tbl thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface);
+  padding: 4px 3px;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+  line-height: 1.15;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+table.reg-tbl tbody td {
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  white-space: nowrap;
+  text-align: center;
+}
+
+table.reg-tbl .btn.xs {
+  padding: 2px 4px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+table.reg-tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.reg-cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.reg-cell-btns {
+  display: flex;
   align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+
+.reg-hist-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: 155px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+}
+
+table.reg-hist-tbl {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 11.5px;
 }
 
-.reg-kv > span:nth-child(odd) {
-  color: var(--muted);
+table.reg-hist-tbl thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface);
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
+
+table.reg-hist-tbl tbody td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+table.reg-hist-tbl tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tr.reg-row-todo td {
+  background: color-mix(in srgb, var(--ok) 15%, var(--card));
+}
+
+tr.reg-row-done td {
+  background: color-mix(in srgb, var(--bad) 15%, var(--card));
+}
+
+tr.reg-row-picked td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.reg-st-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.reg-st-badge.ok { color: var(--ok); }
+.reg-st-badge.bad { color: var(--bad); }
 
 .reg-val-row {
   display: flex;
