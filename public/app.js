@@ -2875,6 +2875,7 @@ function mergeServerAndLocalRegHistory(localList = [], serverList = []) {
         data: { ...(older.data || {}), ...(newer.data || {}) },
         sentUser: Boolean(prev.sentUser || it.sentUser),
         sentPass: Boolean(prev.sentPass || it.sentPass),
+        doneAt: Number(older.doneAt || newer.doneAt) || undefined,
         deviceInfo: newer.deviceInfo || older.deviceInfo || null,
       });
     }
@@ -2989,6 +2990,9 @@ function markRegFieldSent(slot, itemId, field = 'other') {
   if (!item) return;
   if (field === 'username') item.sentUser = true;
   if (field === 'password') item.sentPass = true;
+  if (item.sentUser && item.sentPass && !item.doneAt) {
+    item.doneAt = Date.now();
+  }
   const devInfo = {
     deviceId: slot.D?.deviceId || slot.deviceId || '',
     label: slot.label || '',
@@ -3006,6 +3010,7 @@ function markRegFieldSent(slot, itemId, field = 'other') {
     slotKey: slot.key,
     id: targetId,
     field: field || 'other',
+    doneAt: item.doneAt || undefined,
     deviceInfo: item.deviceInfo || null,
   }).catch(() => {});
 }
@@ -3202,14 +3207,30 @@ function dtShort(v) {
   return `${dd}/${mm} ${hh}:${mi}`;
 }
 
+function regItemTimeMs(it) {
+  const rawT = regApiCreatedAt(it, it?.data);
+  if (typeof rawT === 'number' && Number.isFinite(rawT)) return rawT;
+  const parsed = Date.parse(String(rawT || ''));
+  if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+  return Number(it?.createdAt) || Number(it?.updatedAt) || 0;
+}
+
 function renderRegHistory(slot) {
   const box = slot.el('regHistBox');
   if (!box) return;
-  const list = [...(slot.regHistory || [])].sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
+  const list = [...(slot.regHistory || [])].sort((a, b) => {
+    const da = Boolean(a.sentUser && a.sentPass);
+    const db = Boolean(b.sentUser && b.sentPass);
+    if (da !== db) return da ? 1 : -1;
+    if (!da) return regItemTimeMs(a) - regItemTimeMs(b);
+    const ta = Number(a.doneAt) || Number(a.updatedAt) || regItemTimeMs(a);
+    const tb = Number(b.doneAt) || Number(b.updatedAt) || regItemTimeMs(b);
+    return tb - ta;
+  });
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Chọn</th><th>Status</th><th>User</th><th>Pass</th><th>Thời gian</th><th>SĐT</th><th>Máy</th></tr></thead>
+        <thead><tr><th>Chọn</th><th>Status</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th></tr></thead>
         <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
@@ -3226,7 +3247,7 @@ function renderRegHistory(slot) {
           <th>User</th>
           <th>Pass</th>
           <th>Thời gian</th>
-          <th>SĐT</th>
+          <th>Thời gian làm</th>
           <th>Máy</th>
         </tr>
       </thead>
@@ -3236,6 +3257,7 @@ function renderRegHistory(slot) {
           const done = Boolean(it.sentUser && it.sentPass);
           const picked = it.id === slot.regSelectedId;
           const apiTime = regApiCreatedAt(it, d);
+          const doneAtVal = it.doneAt || (done ? (it.updatedAt || '') : '');
           const devTxt = it.deviceInfo && (it.deviceInfo.model || it.deviceInfo.serial)
             ? [it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · ')
             : '—';
@@ -3253,7 +3275,7 @@ function renderRegHistory(slot) {
               <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
               <td class="mono small reg-hist-cell-trunc mute" title="${esc(d.password || '')}">${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
               <td class="small mute" title="${apiTime ? esc(dt(apiTime)) : ''}">${apiTime ? esc(dtShort(apiTime)) : '—'}</td>
-              <td class="mono"><b>${esc(d.phone || d.username || '—')}</b></td>
+              <td class="small mute" title="${doneAtVal ? esc(dt(doneAtVal)) : ''}">${doneAtVal ? esc(dtShort(doneAtVal)) : '—'}</td>
               <td class="small mute reg-hist-cell-trunc" title="${esc(it.deviceInfo?.label ? `${it.deviceInfo.label} · ${devTxt}` : devTxt)}">${esc(devTxt)}</td>
             </tr>
           `;
@@ -3265,7 +3287,10 @@ function renderRegHistory(slot) {
   for (const btn of box.querySelectorAll('[data-reg-pick]')) {
     btn.addEventListener('click', () => selectRegHistoryItem(slot, btn.dataset.regPick));
   }
-  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5);
+  box.scrollTop = 0;
+  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5, null, () => {
+    box.scrollTop = 0;
+  });
 }
 
 let _pendingRestoreWarn = null;

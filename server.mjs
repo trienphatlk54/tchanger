@@ -262,6 +262,7 @@ function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) 
             sheet: rawIt.sheet || null,
             sentUser: Boolean(rawIt.sentUser),
             sentPass: Boolean(rawIt.sentPass),
+            doneAt: Number(rawIt.doneAt) || ((rawIt.sentUser && rawIt.sentPass) ? (Number(rawIt.updatedAt) || Number(rawIt.createdAt) || Date.now()) : undefined),
             deviceInfo: sanitizeDeviceInfo(rawIt.deviceInfo),
           };
           byId.set(clean.id, clean);
@@ -273,12 +274,16 @@ function mergeRegHistoryFromClient(incomingHistory = {}, incomingSelected = {}) 
           const prevSpc = existing.data?.spc_st || '';
           const inSpc = rawIt.data?.spc_st || '';
           const inDev = sanitizeDeviceInfo(rawIt.deviceInfo);
-          if (inUpd > curUpd || (!prevSpc && inSpc) || (rawIt.sentUser && !existing.sentUser) || (rawIt.sentPass && !existing.sentPass) || (inDev && !existing.deviceInfo)) {
+          if (inUpd > curUpd || (!prevSpc && inSpc) || (rawIt.sentUser && !existing.sentUser) || (rawIt.sentPass && !existing.sentPass) || (rawIt.doneAt && !existing.doneAt) || (inDev && !existing.deviceInfo)) {
             existing.data = inUpd >= curUpd
               ? { ...(existing.data || {}), ...rawIt.data }
               : { ...rawIt.data, ...(existing.data || {}) };
             existing.sentUser = Boolean(existing.sentUser || rawIt.sentUser);
             existing.sentPass = Boolean(existing.sentPass || rawIt.sentPass);
+            if (!existing.doneAt && rawIt.doneAt) existing.doneAt = Number(rawIt.doneAt) || undefined;
+            if (existing.sentUser && existing.sentPass && !existing.doneAt) {
+              existing.doneAt = Number(existing.updatedAt) || Number(rawIt.updatedAt) || Date.now();
+            }
             if (inDev && (!existing.deviceInfo || inUpd >= curUpd)) existing.deviceInfo = inDev;
             existing.updatedAt = Math.max(curUpd, inUpd, Date.now());
             changed = true;
@@ -1851,6 +1856,9 @@ const server = http.createServer(async (req, res) => {
       if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
       if (field === 'username') found.sentUser = true;
       if (field === 'password') found.sentPass = true;
+      if (found.sentUser && found.sentPass && !found.doneAt) {
+        found.doneAt = Number(body.doneAt) || Date.now();
+      }
       const devInfo = sanitizeDeviceInfo(body.deviceInfo);
       if (devInfo) found.deviceInfo = devInfo;
       found.updatedAt = Date.now();
