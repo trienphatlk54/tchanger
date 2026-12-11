@@ -3259,10 +3259,11 @@ function renderRegHistory(slot) {
     const tb = Number(b.doneAt) || Number(b.updatedAt) || regItemTimeMs(b);
     return tb - ta;
   });
+  const todoCount = list.filter((it) => !(it.sentUser && it.sentPass)).length;
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Chọn</th><th>Status</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th></tr></thead>
+        <thead><tr><th>Chọn</th><th>Status (0)</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th></tr></thead>
         <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
@@ -3275,7 +3276,7 @@ function renderRegHistory(slot) {
       <thead>
         <tr>
           <th>Chọn</th>
-          <th>Status</th>
+          <th>Status (${todoCount})</th>
           <th>User</th>
           <th>Pass</th>
           <th>Thời gian</th>
