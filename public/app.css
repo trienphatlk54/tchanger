@@ -1184,6 +1184,45 @@ table.rot-table th, table.rot-table td {
   table.rot-table td:nth-child(8)::before { content: "Hết hạn: "; font-weight: 600; color: var(--muted); }
 }
 
+/* Auto tạo Account luân phiên */
+.auto-reg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.auto-reg-results {
+  max-block-size: 165px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.auto-reg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 3px 4px;
+  border-bottom: 1px dashed var(--line);
+}
+.auto-reg-row:last-child {
+  border-bottom: 0;
+}
+.auto-reg-detail {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Native Modal Dialogs */
 dialog {
   border: 1px solid var(--line);

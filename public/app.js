@@ -2193,6 +2193,8 @@ async function boot() {
   }
 
   bindSpcStModalEvents();
+  bindAutoRegLoopEvents();
+  renderAutoRegLoop();
   loadAppSettings();
   loadRotProxies();
   loadRegHistoryFromServer();
@@ -3702,7 +3704,7 @@ function resumePendingRegAcc(slot, job) {
 async function startRegAcc(slot) {
   if (appState.regActive) {
     toast('Đang có phiên tạo account khác đang chạy — vui lòng chờ xong', true);
-    return;
+    return { ok: false, error: 'Đang có phiên tạo account khác đang chạy' };
   }
   const provider = slot.el('regProvider')?.value || 'nganmiu';
   const platform = slot.el('regPlatform')?.value || 'web';
@@ -3742,8 +3744,7 @@ async function startRegAcc(slot) {
       slot.regState.jobId = res.jobId;
       syncRegControls();
       renderRegResult(slot);
-      await pollRegStatus(slot, res.jobId, false);
-      return;
+      return await pollRegStatus(slot, res.jobId, false);
     }
 
     upsertRegHistoryItem(slot, res.data, res.sheet, res.item);
@@ -3753,10 +3754,12 @@ async function startRegAcc(slot) {
     } else {
       toast(`[${slot.label}] Tạo Account thành công!`);
     }
+    return { ok: true, data: res.data || null, sheet: res.sheet || null };
   } catch (e) {
     slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: e.message };
     renderRegResult(slot);
     toast(`[${slot.label}] ${e.message}`, true);
+    return { ok: false, error: e.message };
   } finally {
     clearLocalActiveRegJob();
     appState.regActive = null;
@@ -3779,7 +3782,7 @@ async function pollRegStatus(slot, jobId, immediateFirst = false) {
       slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: e.message };
       renderRegResult(slot);
       toast(`[${slot.label}] ${e.message}`, true);
-      return;
+      return { ok: false, error: e.message };
     }
 
     if (j.pending) {
@@ -3803,19 +3806,146 @@ async function pollRegStatus(slot, jobId, immediateFirst = false) {
       } else {
         toast(`[${slot.label}] Tạo Account thành công!`);
       }
-      return;
+      return { ok: true, data: j.data, sheet: j.sheet || null };
     }
 
     const errMsg = j.msg || j.error || 'Tạo account thất bại';
     slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: errMsg };
     renderRegResult(slot);
     toast(`[${slot.label}] ${errMsg}`, true);
+    return { ok: false, error: errMsg };
+  }
+
+  const timeoutMsg = 'Quá thời gian chờ phản hồi từ cổng OTP';
+  slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: timeoutMsg };
+  renderRegResult(slot);
+  toast(`[${slot.label}] Quá thời gian chờ tạo account`, true);
+  return { ok: false, error: timeoutMsg };
+}
+
+let _autoRegLoopBound = false;
+function bindAutoRegLoopEvents() {
+  if (_autoRegLoopBound) return;
+  _autoRegLoopBound = true;
+  $('autoRegLoopStartBtn')?.addEventListener('click', () => startAutoRegLoop());
+  $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
+}
+
+function renderAutoRegLoop() {
+  const st = appState.autoRegLoop || { running: false, stopRequested: false, currentSlotLabel: '', okCount: 0, failCount: 0, logs: [] };
+  const pill = $('autoRegLoopPill');
+  const stats = $('autoRegLoopStats');
+  const startBtn = $('autoRegLoopStartBtn');
+  const stopBtn = $('autoRegLoopStopBtn');
+  const resBox = $('autoRegLoopResults');
+
+  if (pill) {
+    if (st.running && st.stopRequested) {
+      pill.textContent = '⏳ Đang dừng sau lượt hiện tại…';
+      pill.className = 'pill warn';
+    } else if (st.running) {
+      pill.textContent = `⏳ Đang chạy: ${st.currentSlotLabel || '…'}`;
+      pill.className = 'pill ok';
+    } else {
+      pill.textContent = 'Đang dừng';
+      pill.className = 'pill';
+    }
+  }
+  if (stats) {
+    stats.textContent = `Thành công: ${st.okCount || 0} · Thất bại: ${st.failCount || 0}`;
+  }
+  if (startBtn) startBtn.disabled = Boolean(st.running);
+  if (stopBtn) stopBtn.disabled = !st.running || Boolean(st.stopRequested);
+
+  if (resBox) {
+    const logs = st.logs || [];
+    if (!logs.length) {
+      resBox.innerHTML = '<div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy.</div>';
+    } else {
+      resBox.innerHTML = logs.map((it) => {
+        const t = new Date(it.ts).toLocaleTimeString('vi-VN', { hour12: false });
+        return `
+          <div class="auto-reg-row">
+            <span class="mono small mute nowrap">${esc(t)}</span>
+            <span class="pill ${it.ok ? 'ok' : 'bad'} nowrap">${it.ok ? '✔ Thành công' : '✖ Thất bại'}</span>
+            <b class="small nowrap">${esc(it.slotLabel)}</b>
+            <span class="auto-reg-detail mono small" title="${esc(it.detail || '')}">${esc(it.detail || '')}</span>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+}
+
+function stopAutoRegLoop() {
+  const st = appState.autoRegLoop;
+  if (!st || !st.running) return;
+  st.stopRequested = true;
+  if (!appState.regActive) st.running = false;
+  renderAutoRegLoop();
+  toast(appState.regActive ? 'Sẽ dừng Auto tạo Account sau khi máy hiện tại xử lý xong' : 'Đã dừng Auto tạo Account');
+}
+
+async function startAutoRegLoop() {
+  if (appState.autoRegLoop?.running) return;
+  const slots = Array.from(appState.slots.values());
+  if (!slots.length) {
+    toast('Chưa có máy nào để chạy', true);
     return;
   }
 
-  slot.regState = { ...(slot.regState || {}), pending: false, errorMsg: 'Quá thời gian chờ phản hồi từ cổng OTP' };
-  renderRegResult(slot);
-  toast(`[${slot.label}] Quá thời gian chờ tạo account`, true);
+  const st = {
+    running: true,
+    stopRequested: false,
+    nextIdx: 0,
+    currentSlotLabel: '',
+    okCount: appState.autoRegLoop?.okCount || 0,
+    failCount: appState.autoRegLoop?.failCount || 0,
+    logs: appState.autoRegLoop?.logs || [],
+  };
+  appState.autoRegLoop = st;
+  renderAutoRegLoop();
+
+  while (!st.stopRequested) {
+    while (appState.regActive && !st.stopRequested) {
+      st.currentSlotLabel = `Chờ ${appState.regActive.slotLabel || 'phiên hiện tại'} xong…`;
+      renderAutoRegLoop();
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    if (st.stopRequested) break;
+
+    const curSlots = Array.from(appState.slots.values());
+    if (!curSlots.length) break;
+    const slot = curSlots[st.nextIdx % curSlots.length];
+    st.nextIdx += 1;
+
+    const platSel = slot.el('regPlatform');
+    if (platSel) platSel.value = 'mobile';
+
+    st.currentSlotLabel = slot.label;
+    renderAutoRegLoop();
+
+    const r = await startRegAcc(slot);
+    if (r && r.ok) {
+      st.okCount += 1;
+      const d = r.data || {};
+      const accInfo = [d.phone, d.username].filter(Boolean).join(' · ') || 'Đã tạo acc';
+      st.logs.unshift({ ts: Date.now(), slotLabel: slot.label, ok: true, detail: accInfo });
+    } else {
+      st.failCount += 1;
+      st.logs.unshift({ ts: Date.now(), slotLabel: slot.label, ok: false, detail: r?.error || 'Tạo account thất bại' });
+    }
+    if (st.logs.length > 100) st.logs.length = 100;
+    renderAutoRegLoop();
+
+    if (st.stopRequested) break;
+    await new Promise((r2) => setTimeout(r2, r?.ok ? 350 : 600));
+  }
+
+  st.running = false;
+  st.stopRequested = false;
+  st.currentSlotLabel = '';
+  renderAutoRegLoop();
 }
 
 boot();

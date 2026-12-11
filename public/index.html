@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 2 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=26">
+  <link rel="stylesheet" href="/app.css?v=27">
 </head>
 <body>
   <header class="topbar">
@@ -38,6 +38,21 @@
   <main class="wrap" id="mainWrap" hidden>
     <!-- 2 máy song song trên cùng 1 trang -->
     <div class="dual-grid" id="dualGrid"></div>
+
+    <!-- Auto tạo Account luân phiên giữa các máy -->
+    <section class="card" id="autoRegLoopCard">
+      <div class="auto-reg-head">
+        <h2 style="margin:0;font-size:15px">Auto tạo Account (Mobile 1.5 cr)</h2>
+        <span class="pill" id="autoRegLoopPill">Đang dừng</span>
+        <span class="pill" id="autoRegLoopStats">Thành công: 0 · Thất bại: 0</span>
+        <span class="sp"></span>
+        <button type="button" class="btn sm" id="autoRegLoopStartBtn">▶ Bắt đầu</button>
+        <button type="button" class="btn sm danger" id="autoRegLoopStopBtn" disabled>■ Dừng</button>
+      </div>
+      <div class="auto-reg-results scroller" id="autoRegLoopResults">
+        <div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy.</div>
+      </div>
+    </section>
 
     <!-- Danh sách Proxy xoay dạng bảng -->
     <section class="card" id="rotCard">
@@ -213,6 +228,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=35"></script>
+  <script src="/app.js?v=36"></script>
 </body>
 </html>
