@@ -1477,14 +1477,15 @@ class PhoneSlot {
     }
     const curRow = tbody.querySelector('tr.bk-row-current');
     const anchorRow = (!this._overviewUserScrolled && curRow) ? curRow : null;
-    fitRowsScrollWrap(wrap, tbody, null, 2, anchorRow, () => {
-      if (!wrap) return;
-      if (anchorRow) {
-        wrap.scrollTop = Math.max(0, anchorRow.offsetTop);
-      } else if (this._overviewUserScrolled && prevScrollTop > 0) {
-        wrap.scrollTop = prevScrollTop;
-      }
-    });
+    if (anchorRow) {
+      scrollOverviewRowToMiddle(wrap, tbody, anchorRow, false);
+    } else {
+      fitRowsScrollWrap(wrap, tbody, null, 3, null, () => {
+        if (wrap && this._overviewUserScrolled && prevScrollTop > 0) {
+          wrap.scrollTop = prevScrollTop;
+        }
+      });
+    }
   }
 
   highlightCurrentRowInTable(target = 'bk') {
@@ -1497,10 +1498,8 @@ class PhoneSlot {
     if (target === 'q') {
       this._overviewUserScrolled = false;
       const wrap = tbody.closest('.q-bk-wrap');
-      fitRowsScrollWrap(wrap, tbody, null, 2, row, () => {
-        if (wrap) wrap.scrollTo({ top: Math.max(0, row.offsetTop), behavior: 'smooth' });
-      });
-      if (!wrap) row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      scrollOverviewRowToMiddle(wrap, tbody, row, true);
+      if (!wrap) row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     } else {
       row.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     }
@@ -2199,6 +2198,7 @@ async function boot() {
   loadRotProxies();
   loadRegHistoryFromServer();
   loadRegAccount();
+  loadAutoRegLoopStatus();
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
 }
 
@@ -2274,6 +2274,22 @@ function fitRowsScrollWrap(wrap, tbody, thead = null, maxRows = 3, startRow = nu
   });
 }
 
+function scrollOverviewRowToMiddle(wrap, tbody, targetRow, smooth = false) {
+  if (!wrap || !tbody || !targetRow) return;
+  const rows = Array.from(tbody.querySelectorAll('tr')).filter((r) => !r.querySelector('td[colspan]'));
+  const idx = rows.indexOf(targetRow);
+  const startIdx = idx > 0 ? Math.min(idx - 1, Math.max(0, rows.length - 3)) : 0;
+  const startRow = rows[startIdx] || targetRow;
+  fitRowsScrollWrap(wrap, tbody, null, 3, startRow, () => {
+    const top = Math.max(0, startRow.offsetTop);
+    if (smooth && typeof wrap.scrollTo === 'function') {
+      wrap.scrollTo({ top, behavior: 'smooth' });
+    } else {
+      wrap.scrollTop = top;
+    }
+  });
+}
+
 let _refitTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(_refitTimer);
@@ -2282,9 +2298,8 @@ window.addEventListener('resize', () => {
       const qTbody = s.el('qBkList');
       const wrap = qTbody?.closest('.q-bk-wrap');
       const curRow = !s._overviewUserScrolled ? qTbody?.querySelector('tr.bk-row-current') : null;
-      fitRowsScrollWrap(wrap, qTbody, null, 2, curRow, () => {
-        if (wrap && curRow) wrap.scrollTop = Math.max(0, curRow.offsetTop);
-      });
+      if (curRow) scrollOverviewRowToMiddle(wrap, qTbody, curRow, false);
+      else fitRowsScrollWrap(wrap, qTbody, null, 3);
       const hBox = s.el('regHistBox');
       fitRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'), 5);
     }
@@ -2828,7 +2843,7 @@ function applyServerRegHistoryPayload(j) {
     }
   }
 
-  if (j.activeJob && j.activeJob.jobId && j.activeJob.slotKey) {
+  if (j.activeJob && j.activeJob.jobId && j.activeJob.slotKey && !String(j.activeJob.jobId).startsWith('auto_')) {
     const activeSlot = appState.slots.get(j.activeJob.slotKey);
     if (activeSlot && !appState.regActive) {
       resumePendingRegAcc(activeSlot, j.activeJob);
@@ -3110,7 +3125,7 @@ function renderRegHistory(slot) {
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Chọn</th><th>SĐT</th><th>User</th><th>Pass</th><th>Máy</th><th>Thời gian</th><th>Status</th></tr></thead>
+        <thead><tr><th>Chọn</th><th>Status</th><th>User</th><th>Pass</th><th>Thời gian</th><th>SĐT</th><th>Máy</th></tr></thead>
         <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
       </table>
     `;
@@ -3123,12 +3138,12 @@ function renderRegHistory(slot) {
       <thead>
         <tr>
           <th>Chọn</th>
-          <th>SĐT</th>
+          <th>Status</th>
           <th>User</th>
           <th>Pass</th>
-          <th>Máy</th>
           <th>Thời gian</th>
-          <th>Status</th>
+          <th>SĐT</th>
+          <th>Máy</th>
         </tr>
       </thead>
       <tbody>
@@ -3145,17 +3160,17 @@ function renderRegHistory(slot) {
               <td>
                 <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Using' : 'Chọn'}</button>
               </td>
-              <td class="mono"><b>${esc(d.phone || d.username || '—')}</b></td>
-              <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
-              <td class="mono small reg-hist-cell-trunc mute" title="${esc(d.password || '')}">${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
-              <td class="small mute reg-hist-cell-trunc" title="${esc(it.deviceInfo?.label ? `${it.deviceInfo.label} · ${devTxt}` : devTxt)}">${esc(devTxt)}</td>
-              <td class="small mute" title="${apiTime ? esc(dt(apiTime)) : ''}">${apiTime ? esc(dtShort(apiTime)) : '—'}</td>
               <td>
                 <label class="reg-st-badge ${done ? 'bad' : 'ok'}">
                   <input type="checkbox" ${done ? 'checked' : ''} disabled>
                   <span>${done ? 'Đã làm' : 'Chưa làm'}</span>
                 </label>
               </td>
+              <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
+              <td class="mono small reg-hist-cell-trunc mute" title="${esc(d.password || '')}">${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
+              <td class="small mute" title="${apiTime ? esc(dt(apiTime)) : ''}">${apiTime ? esc(dtShort(apiTime)) : '—'}</td>
+              <td class="mono"><b>${esc(d.phone || d.username || '—')}</b></td>
+              <td class="small mute reg-hist-cell-trunc" title="${esc(it.deviceInfo?.label ? `${it.deviceInfo.label} · ${devTxt}` : devTxt)}">${esc(devTxt)}</td>
             </tr>
           `;
         }).join('')}
@@ -3831,8 +3846,9 @@ function bindAutoRegLoopEvents() {
   $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
 }
 
+let _autoRegLoopTimer = null;
 function renderAutoRegLoop() {
-  const st = appState.autoRegLoop || { running: false, stopRequested: false, currentSlotLabel: '', okCount: 0, failCount: 0, logs: [] };
+  const st = appState.autoRegLoop || { running: false, currentSlotLabel: '', statusText: '', okCount: 0, failCount: 0, logs: [] };
   const pill = $('autoRegLoopPill');
   const stats = $('autoRegLoopStats');
   const startBtn = $('autoRegLoopStartBtn');
@@ -3840,12 +3856,13 @@ function renderAutoRegLoop() {
   const resBox = $('autoRegLoopResults');
 
   if (pill) {
-    if (st.running && st.stopRequested) {
-      pill.textContent = '⏳ Đang dừng sau lượt hiện tại…';
-      pill.className = 'pill warn';
-    } else if (st.running) {
-      pill.textContent = `⏳ Đang chạy: ${st.currentSlotLabel || '…'}`;
+    if (st.running) {
+      const txt = st.statusText || (st.currentSlotLabel ? `Đang chạy: ${st.currentSlotLabel}` : 'Đang chạy…');
+      pill.textContent = `⏳ ${txt}`;
       pill.className = 'pill ok';
+    } else if (st.statusText) {
+      pill.textContent = `⏳ ${st.statusText}`;
+      pill.className = 'pill warn';
     } else {
       pill.textContent = 'Đang dừng';
       pill.className = 'pill';
@@ -3855,12 +3872,12 @@ function renderAutoRegLoop() {
     stats.textContent = `Thành công: ${st.okCount || 0} · Thất bại: ${st.failCount || 0}`;
   }
   if (startBtn) startBtn.disabled = Boolean(st.running);
-  if (stopBtn) stopBtn.disabled = !st.running || Boolean(st.stopRequested);
+  if (stopBtn) stopBtn.disabled = !st.running;
 
   if (resBox) {
     const logs = st.logs || [];
     if (!logs.length) {
-      resBox.innerHTML = '<div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy.</div>';
+      resBox.innerHTML = '<div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy (vẫn chạy khi đóng trang web).</div>';
     } else {
       resBox.innerHTML = logs.map((it) => {
         const t = new Date(it.ts).toLocaleTimeString('vi-VN', { hour12: false });
@@ -3877,75 +3894,86 @@ function renderAutoRegLoop() {
   }
 }
 
-function stopAutoRegLoop() {
-  const st = appState.autoRegLoop;
-  if (!st || !st.running) return;
-  st.stopRequested = true;
-  if (!appState.regActive) st.running = false;
+function applyAutoLoopPayload(j) {
+  if (!j || !j.autoLoop) return;
+  const prevLen = appState.autoRegLoop?.logs?.length || 0;
+  appState.autoRegLoop = j.autoLoop;
+  if (j.autoLoop.running && j.autoLoop.currentSlotKey) {
+    const curSlot = appState.slots.get(j.autoLoop.currentSlotKey);
+    const platSel = curSlot?.el('regPlatform');
+    if (platSel && platSel.value !== 'mobile') platSel.value = 'mobile';
+  }
+  if (j.activeJob && String(j.activeJob.jobId || '').startsWith('auto_')) {
+    const s = appState.slots.get(j.activeJob.slotKey);
+    appState.regActive = {
+      slotKey: j.activeJob.slotKey,
+      slotLabel: s?.label || j.autoLoop.currentSlotLabel || j.activeJob.slotKey,
+      jobId: j.activeJob.jobId,
+      status: j.activeJob.status || 'pending',
+      step: j.activeJob.step || '',
+      logLine: j.activeJob.logLine || j.autoLoop.statusText || '',
+    };
+    syncRegControls();
+  } else if (!j.activeJob && appState.regActive && String(appState.regActive.jobId || '').startsWith('auto_')) {
+    appState.regActive = null;
+    syncRegControls();
+  }
+  if (j.historyBySlot && (j.autoLoop.logs?.length !== prevLen || !j.autoLoop.running)) {
+    applyServerRegHistoryPayload({ historyBySlot: j.historyBySlot, selectedBySlot: j.selectedBySlot });
+  }
   renderAutoRegLoop();
-  toast(appState.regActive ? 'Sẽ dừng Auto tạo Account sau khi máy hiện tại xử lý xong' : 'Đã dừng Auto tạo Account');
+}
+
+function scheduleAutoLoopPoll() {
+  if (_autoRegLoopTimer) clearTimeout(_autoRegLoopTimer);
+  if (!appState.autoRegLoop?.running) return;
+  _autoRegLoopTimer = setTimeout(async () => {
+    await loadAutoRegLoopStatus();
+  }, 2200);
+}
+
+async function loadAutoRegLoopStatus() {
+  try {
+    const j = await api('/api/reg-acc/auto-loop/status');
+    applyAutoLoopPayload(j);
+    if (appState.autoRegLoop?.running) scheduleAutoLoopPoll();
+  } catch {
+    if (appState.autoRegLoop?.running) scheduleAutoLoopPoll();
+  }
+}
+
+async function stopAutoRegLoop() {
+  try {
+    const j = await post('/api/reg-acc/auto-loop/stop', {});
+    applyAutoLoopPayload(j);
+    toast('Đã gửi lệnh dừng Auto tạo Account');
+  } catch (e) {
+    toast(e.message || 'Không dừng được Auto tạo Account', true);
+  }
 }
 
 async function startAutoRegLoop() {
-  if (appState.autoRegLoop?.running) return;
   const slots = Array.from(appState.slots.values());
   if (!slots.length) {
     toast('Chưa có máy nào để chạy', true);
     return;
   }
-
-  const st = {
-    running: true,
-    stopRequested: false,
-    nextIdx: 0,
-    currentSlotLabel: '',
-    okCount: appState.autoRegLoop?.okCount || 0,
-    failCount: appState.autoRegLoop?.failCount || 0,
-    logs: appState.autoRegLoop?.logs || [],
-  };
-  appState.autoRegLoop = st;
-  renderAutoRegLoop();
-
-  while (!st.stopRequested) {
-    while (appState.regActive && !st.stopRequested) {
-      st.currentSlotLabel = `Chờ ${appState.regActive.slotLabel || 'phiên hiện tại'} xong…`;
-      renderAutoRegLoop();
-      await new Promise((r) => setTimeout(r, 600));
-    }
-    if (st.stopRequested) break;
-
-    const curSlots = Array.from(appState.slots.values());
-    if (!curSlots.length) break;
-    const slot = curSlots[st.nextIdx % curSlots.length];
-    st.nextIdx += 1;
-
-    const platSel = slot.el('regPlatform');
+  const providersBySlot = {};
+  const backSoBySlot = {};
+  for (const s of slots) {
+    providersBySlot[s.key] = s.el('regProvider')?.value || 'nganmiu';
+    backSoBySlot[s.key] = Boolean(s.el('regBackSo')?.checked);
+    const platSel = s.el('regPlatform');
     if (platSel) platSel.value = 'mobile';
-
-    st.currentSlotLabel = slot.label;
-    renderAutoRegLoop();
-
-    const r = await startRegAcc(slot);
-    if (r && r.ok) {
-      st.okCount += 1;
-      const d = r.data || {};
-      const accInfo = [d.phone, d.username].filter(Boolean).join(' · ') || 'Đã tạo acc';
-      st.logs.unshift({ ts: Date.now(), slotLabel: slot.label, ok: true, detail: accInfo });
-    } else {
-      st.failCount += 1;
-      st.logs.unshift({ ts: Date.now(), slotLabel: slot.label, ok: false, detail: r?.error || 'Tạo account thất bại' });
-    }
-    if (st.logs.length > 100) st.logs.length = 100;
-    renderAutoRegLoop();
-
-    if (st.stopRequested) break;
-    await new Promise((r2) => setTimeout(r2, r?.ok ? 350 : 600));
   }
-
-  st.running = false;
-  st.stopRequested = false;
-  st.currentSlotLabel = '';
-  renderAutoRegLoop();
+  try {
+    const j = await post('/api/reg-acc/auto-loop/start', { providersBySlot, backSoBySlot });
+    applyAutoLoopPayload(j);
+    scheduleAutoLoopPoll();
+    toast('Đã bật Auto tạo Account (vẫn chạy ngầm khi đóng web)');
+  } catch (e) {
+    toast(e.message || 'Không bật được Auto tạo Account', true);
+  }
 }
 
 boot();
