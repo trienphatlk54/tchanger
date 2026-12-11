@@ -327,7 +327,7 @@ class PhoneSlot {
         <button type="button" class="btn sm" id="${k}-restoreConfirmBtn">Xác nhận</button>
       </div>
 
-      <div class="phone-body">
+      <div class="phone-body" id="${k}-phoneBody">
         <section class="screen-card" id="${k}-screenCard">
           <div class="screen-bar">
             <span id="${k}-stat" class="mono">Đang kết nối…</span>
@@ -355,6 +355,15 @@ class PhoneSlot {
             <button type="button" id="${k}-homeBtn">● Home</button>
             <button type="button" id="${k}-recentBtn">▤ Đa nhiệm</button>
             <button type="button" id="${k}-reconnBtn">↻ Nối lại</button>
+          </div>
+          <div class="phone-size-bar" id="${k}-sizeBar">
+            <button type="button" id="${k}-sizeUpBtn" title="Phóng to bảng phone" aria-label="Phóng to">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+            </button>
+            <button type="button" id="${k}-sizeResetBtn" title="Khôi phục kích thước gốc">Kích thước gốc</button>
+            <button type="button" id="${k}-sizeDownBtn" title="Thu nhỏ bảng phone" aria-label="Thu nhỏ">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+            </button>
           </div>
         </section>
 
@@ -703,6 +712,42 @@ class PhoneSlot {
       if (confirm(`[${this.label}] Đổi sang IP mạng khác?`)) this.cmd('rotateIp', {});
     });
     this.el('restoreConfirmBtn')?.addEventListener('click', () => this.ackRestoreNotice());
+    this.initPhoneSizeControls();
+  }
+
+  initPhoneSizeControls() {
+    const DEF_W = 256;
+    const MIN_W = 148;
+    const MAX_W = 480;
+    const STEP = 32;
+    const apply = (rawW, persist = true) => {
+      const w = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(rawW) || DEF_W)));
+      this._phoneColW = w;
+      const body = this.el('phoneBody');
+      if (body) {
+        if (w === DEF_W) body.style.removeProperty('--phone-col-w');
+        else body.style.setProperty('--phone-col-w', `${w}px`);
+      }
+      const up = this.el('sizeUpBtn');
+      const down = this.el('sizeDownBtn');
+      if (up) up.disabled = w >= MAX_W;
+      if (down) down.disabled = w <= MIN_W;
+      if (persist) {
+        try {
+          if (w === DEF_W) localStorage.removeItem(`tc-phone-w-${this.key}`);
+          else localStorage.setItem(`tc-phone-w-${this.key}`, String(w));
+        } catch {}
+      }
+    };
+    let savedW = DEF_W;
+    try {
+      const sv = Number(localStorage.getItem(`tc-phone-w-${this.key}`));
+      if (Number.isFinite(sv) && sv >= MIN_W && sv <= MAX_W) savedW = sv;
+    } catch {}
+    apply(savedW, false);
+    this.el('sizeUpBtn')?.addEventListener('click', () => apply((this._phoneColW || DEF_W) + STEP));
+    this.el('sizeResetBtn')?.addEventListener('click', () => apply(DEF_W));
+    this.el('sizeDownBtn')?.addEventListener('click', () => apply((this._phoneColW || DEF_W) - STEP));
   }
 
   updateLinkPills() {
@@ -3095,7 +3140,6 @@ function renderRegResult(slot) {
       <table class="reg-tbl">
         <thead>
           <tr>
-            <th>SĐT</th>
             <th>Username</th>
             <th>Mật khẩu</th>
             <th>Time Created</th>
@@ -3105,9 +3149,6 @@ function renderRegResult(slot) {
         </thead>
         <tbody>
           <tr>
-            <td${d.phone ? ` class="reg-send-cell" data-rsend="phone" tabindex="0" role="button" title="Click để gửi SĐT vào máy"` : ''}>
-              <span class="mono">${esc(d.phone || '—')}</span>
-            </td>
             <td${d.username ? ` class="reg-send-cell" data-rsend="username" tabindex="0" role="button" title="Click để gửi Username vào máy"` : ''}>
               <span class="mono">${esc(d.username || '—')}</span>
             </td>
