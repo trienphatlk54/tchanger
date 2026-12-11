@@ -1,6 +1,5 @@
 import http from 'node:http';
 import https from 'node:https';
-import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -69,7 +68,6 @@ const REG_SAVED_FILE = process.env.REG_SAVED_FILE
   ? path.resolve(process.env.REG_SAVED_FILE)
   : (fs.existsSync('/data') ? '/data/.reg-saved.json' : path.join(__dirname, '.reg-saved.json'));
 const regActiveJobWatchers = new Set();
-const precheckJobs = new Map();
 let autoRegLoopWorkerRunning = false;
 function defaultAutoLoopState() {
   return {
@@ -91,8 +89,6 @@ let regStore = {
   selectedBySlot: {},
   settings: { addressText: '', vouchersBySlot: {} },
   activeJob: null,
-  lastRegIp: '',
-  lastRegIpAt: 0,
   autoLoop: defaultAutoLoopState(),
 };
 try {
@@ -102,8 +98,6 @@ try {
       if (raw.historyBySlot && typeof raw.historyBySlot === 'object') {
         regStore.historyBySlot = raw.historyBySlot;
         regStore.selectedBySlot = raw.selectedBySlot || {};
-        if (raw.lastRegIp) regStore.lastRegIp = String(raw.lastRegIp);
-        if (raw.lastRegIpAt) regStore.lastRegIpAt = Number(raw.lastRegIpAt) || 0;
         if (raw.autoLoop && typeof raw.autoLoop === 'object') {
           regStore.autoLoop = {
             ...defaultAutoLoopState(),
@@ -402,132 +396,6 @@ function watchPendingRegJob(jobId, slotKey) {
   })();
 }
 
-function parseProxySpec(raw, activeType = '') {
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  const protoMatch = s.match(/^(socks5h?|https?):\/\/(?:([^:@]+):([^@]*)@)?([^:/]+):(\d+)/i);
-  if (protoMatch) {
-    return {
-      proto: protoMatch[1].toLowerCase().startsWith('socks') ? 'socks5' : 'http',
-      user: protoMatch[2] ? decodeURIComponent(protoMatch[2]) : '',
-      pass: protoMatch[3] ? decodeURIComponent(protoMatch[3]) : '',
-      host: protoMatch[4],
-      port: Number(protoMatch[5]),
-    };
-  }
-  const parts = s.split(':');
-  if (parts.length >= 2 && /^\d+$/.test(parts[1])) {
-    return {
-      proto: String(activeType).toLowerCase().includes('socks') ? 'socks5' : 'http',
-      host: parts[0],
-      port: Number(parts[1]),
-      user: parts[2] || '',
-      pass: parts.slice(3).join(':') || '',
-    };
-  }
-  return null;
-}
-
-function probeProxyExitIp(raw, activeType = '') {
-  const spec = parseProxySpec(raw, activeType);
-  if (!spec || !spec.host || !spec.port) return Promise.resolve('');
-  return new Promise((resolve) => {
-    let done = false;
-    const sock = net.connect(spec.port, spec.host);
-    const finish = (ip = '') => {
-      if (!done) {
-        done = true;
-        try { sock.destroy(); } catch {}
-        resolve(ip);
-      }
-    };
-    sock.setTimeout(12000, () => finish(''));
-    sock.on('error', () => finish(''));
-
-    if (spec.proto === 'http') {
-      let buf = '';
-      sock.on('connect', () => {
-        const auth = spec.user ? `Proxy-Authorization: Basic ${Buffer.from(`${spec.user}:${spec.pass}`).toString('base64')}\r\n` : '';
-        sock.write(`GET http://api.ipify.org/ HTTP/1.1\r\nHost: api.ipify.org\r\n${auth}Connection: close\r\n\r\n`);
-      });
-      sock.on('data', (c) => { buf += c.toString('utf8'); });
-      sock.on('end', () => {
-        const body = buf.split(/\r?\n\r?\n/).slice(1).join('\n').trim();
-        const m = body.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
-        finish(m ? m[0] : '');
-      });
-      return;
-    }
-
-    let step = 0;
-    let chunks = Buffer.alloc(0);
-    let httpText = '';
-    const sendConnect = () => {
-      step = 2;
-      const hostBuf = Buffer.from('api.ipify.org', 'ascii');
-      const req = Buffer.alloc(7 + hostBuf.length);
-      req[0] = 0x05; req[1] = 0x01; req[2] = 0x00; req[3] = 0x03; req[4] = hostBuf.length;
-      hostBuf.copy(req, 5);
-      req.writeUInt16BE(80, 5 + hostBuf.length);
-      sock.write(req);
-    };
-    sock.on('connect', () => {
-      const hasAuth = Boolean(spec.user);
-      sock.write(Buffer.from(hasAuth ? [0x05, 0x02, 0x00, 0x02] : [0x05, 0x01, 0x00]));
-    });
-    sock.on('data', (chunk) => {
-      if (step === 3) { httpText += chunk.toString('utf8'); return; }
-      chunks = Buffer.concat([chunks, chunk]);
-      if (step === 0 && chunks.length >= 2) {
-        if (chunks[0] !== 0x05) return finish('');
-        const method = chunks[1];
-        chunks = chunks.subarray(2);
-        if (method === 0x00) sendConnect();
-        else if (method === 0x02) {
-          step = 1;
-          const u = Buffer.from(spec.user, 'utf8');
-          const p = Buffer.from(spec.pass, 'utf8');
-          const pkt = Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]);
-          sock.write(pkt);
-        } else return finish('');
-      }
-      if (step === 1 && chunks.length >= 2) {
-        if (chunks[1] !== 0x00) return finish('');
-        chunks = chunks.subarray(2);
-        sendConnect();
-      }
-      if (step === 2 && chunks.length >= 4) {
-        if (chunks[0] !== 0x05 || chunks[1] !== 0x00) return finish('');
-        const atyp = chunks[3];
-        const need = atyp === 1 ? 10 : atyp === 4 ? 22 : (5 + chunks[4] + 2);
-        if (chunks.length < need) return;
-        const rest = chunks.subarray(need);
-        step = 3;
-        if (rest.length) httpText += rest.toString('utf8');
-        sock.write('GET / HTTP/1.1\r\nHost: api.ipify.org\r\nConnection: close\r\n\r\n');
-      }
-    });
-    sock.on('end', () => {
-      const body = httpText.split(/\r?\n\r?\n/).slice(1).join('\n').trim();
-      const m = body.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
-      finish(m ? m[0] : '');
-    });
-  });
-}
-
-async function getVubelActiveProxyIp() {
-  const up = await vubelFetch('/account', 'GET');
-  if (!up.ok || !up.json?.ok) return { hasProxy: false, ip: '' };
-  const px = up.json.data?.proxy || {};
-  const activeType = String(px.activeType || '').trim();
-  const raw = String(
-    (activeType && px[activeType]) || px.socks5 || px.proxy || px.proxyXoay || px.proxyStatic || px.tmproxy || px.suiproxy || ''
-  ).trim();
-  if (!raw) return { hasProxy: false, ip: '' };
-  const ip = await probeProxyExitIp(raw, activeType);
-  return { hasProxy: true, ip };
-}
-
 async function sleepInterruptible(ms, shouldStop) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -537,47 +405,8 @@ async function sleepInterruptible(ms, shouldStop) {
   return true;
 }
 
-async function waitForDifferentProxyIp({ onUpdate = null, shouldStop = null, maxRounds = 15 } = {}) {
-  for (let round = 0; round < maxRounds; round++) {
-    if (shouldStop && shouldStop()) return { ok: false, stopped: true, msg: 'Đã dừng' };
-    if (onUpdate) onUpdate(round === 0 ? 'Đang kiểm tra IP proxy…' : `Đang quét lại IP proxy (lần ${round + 1})…`);
-    let cur = { hasProxy: false, ip: '' };
-    try { cur = await getVubelActiveProxyIp(); } catch {}
-    if (!cur.hasProxy) return { ok: true, ip: '', noProxy: true };
-    if (cur.ip && (!regStore.lastRegIp || cur.ip !== regStore.lastRegIp)) {
-      return { ok: true, ip: cur.ip };
-    }
-    const reason = cur.ip
-      ? `IP proxy (${cur.ip}) trùng lượt trước — chờ 60s để proxy đổi IP…`
-      : 'Chưa kiểm tra được IP proxy — chờ 60s quét lại…';
-    if (onUpdate) onUpdate(reason);
-    const kept = await sleepInterruptible(60000, shouldStop);
-    if (!kept) return { ok: false, stopped: true, msg: 'Đã dừng' };
-  }
-  return { ok: false, msg: 'Proxy chưa đổi IP sau nhiều lần chờ 60s' };
-}
-
-async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile', allowBackSo = true, tabId = '', onStatus = null, shouldStop = null }) {
-  const px = await waitForDifferentProxyIp({
-    onUpdate: (msg) => {
-      if (onStatus) onStatus('waiting_proxy', msg);
-      if (regStore.activeJob?.slotKey === slotKey) {
-        regStore.activeJob.step = msg;
-        regStore.activeJob.logLine = msg;
-      }
-    },
-    shouldStop,
-    maxRounds: 20,
-  });
-  if (!px.ok) return { ok: false, stopped: Boolean(px.stopped), error: px.msg || 'Proxy chưa đổi IP' };
-  if (px.ip) {
-    regStore.lastRegIp = px.ip;
-    regStore.lastRegIpAt = Date.now();
-    persistRegStore();
-  }
-  if (shouldStop && shouldStop()) return { ok: false, stopped: true, error: 'Đã dừng' };
-
-  const startMsg = `IP ${px.ip || 'OK'} — đang tạo account (${provider} · ${platform})…`;
+async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile', allowBackSo = true, tabId = '', onStatus = null }) {
+  const startMsg = `Đang tạo account (${provider} · ${platform})…`;
   if (onStatus) onStatus('creating', startMsg);
   if (regStore.activeJob?.slotKey === slotKey) {
     regStore.activeJob.step = startMsg;
@@ -596,16 +425,15 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
   if (!up.ok || j.ok === false) {
     return {
       ok: false,
-      ip: px.ip || '',
       error: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
     };
   }
   if (!j.pending && j.data) {
     const savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
-    return { ok: true, ip: px.ip || '', data: savedItem?.data || j.data, sheet: j.sheet || null, item: savedItem };
+    return { ok: true, data: savedItem?.data || j.data, sheet: j.sheet || null, item: savedItem };
   }
   if (!j.jobId) {
-    return { ok: false, ip: px.ip || '', error: maskBrandText(j.message || 'Không nhận được jobId tạo account') };
+    return { ok: false, error: maskBrandText(j.message || 'Không nhận được jobId tạo account') };
   }
 
   setActiveRegJob({
@@ -625,7 +453,7 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
     const sj = stUp.json || {};
     if (!stUp.ok && !sj.pending) {
       clearActiveRegJob(j.jobId);
-      return { ok: false, ip: px.ip || '', error: maskBrandText(sj.message || sj.msg || sj.error || `Lỗi kiểm tra tiến trình (${stUp.status})`) };
+      return { ok: false, error: maskBrandText(sj.message || sj.msg || sj.error || `Lỗi kiểm tra tiến trình (${stUp.status})`) };
     }
     if (sj.pending) {
       const msg = maskBrandText(sj.message || sj.step || sj.status || 'Đang xử lý…');
@@ -640,12 +468,12 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
     clearActiveRegJob(j.jobId);
     if (sj.ok && sj.data) {
       const savedItem = addRegHistoryItem(slotKey, sj.data, sj.sheet || null, j.jobId, { j: sj, serverDate: stUp.serverDate });
-      return { ok: true, ip: px.ip || '', data: savedItem?.data || sj.data, sheet: sj.sheet || null, item: savedItem };
+      return { ok: true, data: savedItem?.data || sj.data, sheet: sj.sheet || null, item: savedItem };
     }
-    return { ok: false, ip: px.ip || '', error: maskBrandText(sj.message || sj.msg || sj.error || 'Tạo account thất bại') };
+    return { ok: false, error: maskBrandText(sj.message || sj.msg || sj.error || 'Tạo account thất bại') };
   }
   clearActiveRegJob(j.jobId);
-  return { ok: false, ip: px.ip || '', error: 'Quá thời gian chờ phản hồi từ cổng OTP' };
+  return { ok: false, error: 'Quá thời gian chờ phản hồi từ cổng OTP' };
 }
 
 function ensureAutoRegLoopWorker() {
@@ -667,8 +495,8 @@ function ensureAutoRegLoopWorker() {
         regStore.autoLoop.nextIdx = idx + 1;
         regStore.autoLoop.currentSlotKey = node.key;
         regStore.autoLoop.currentSlotLabel = node.label;
-        regStore.autoLoop.phase = 'checking_proxy';
-        regStore.autoLoop.statusText = `Đang kiểm tra IP proxy cho ${node.label}…`;
+        regStore.autoLoop.phase = 'creating';
+        regStore.autoLoop.statusText = `Đang chạy: ${node.label}…`;
         persistRegStore();
 
         const provider = regStore.autoLoop.providersBySlot?.[node.key] || 'nganmiu';
@@ -678,9 +506,9 @@ function ensureAutoRegLoopWorker() {
           jobId: `auto_${Date.now()}`,
           provider,
           platform: 'mobile',
-          status: 'checking_proxy',
-          step: 'Kiểm tra IP proxy…',
-          logLine: 'Đang kiểm tra IP proxy…',
+          status: 'starting',
+          step: 'Khởi tạo…',
+          logLine: `Tạo Account mới (${provider} · mobile)…`,
           startedAt: Date.now(),
         });
 
@@ -695,18 +523,15 @@ function ensureAutoRegLoopWorker() {
             onStatus: (ph, msg) => {
               if (regStore.autoLoop) {
                 regStore.autoLoop.phase = ph;
-                regStore.autoLoop.statusText = msg;
+                regStore.autoLoop.statusText = `${node.label}: ${msg}`;
               }
             },
-            shouldStop: () => !regStore.autoLoop?.running,
           });
         } catch (e) {
           res = { ok: false, error: e.message || 'Lỗi tạo account' };
         } finally {
           clearActiveRegJob();
         }
-
-        if (res?.stopped && !regStore.autoLoop?.running) break;
 
         if (res && res.ok) {
           regStore.autoLoop.okCount = (regStore.autoLoop.okCount || 0) + 1;
@@ -717,8 +542,7 @@ function ensureAutoRegLoopWorker() {
             slotKey: node.key,
             slotLabel: node.label,
             ok: true,
-            ip: res.ip || '',
-            detail: res.ip ? `${accInfo} (${res.ip})` : accInfo,
+            detail: accInfo,
           });
         } else {
           regStore.autoLoop.failCount = (regStore.autoLoop.failCount || 0) + 1;
@@ -727,14 +551,21 @@ function ensureAutoRegLoopWorker() {
             slotKey: node.key,
             slotLabel: node.label,
             ok: false,
-            ip: res?.ip || '',
             detail: res?.error || 'Tạo account thất bại',
           });
         }
         if (regStore.autoLoop.logs.length > 100) regStore.autoLoop.logs.length = 100;
         persistRegStore();
         if (!regStore.autoLoop?.running) break;
-        await new Promise((r) => setTimeout(r, res?.ok ? 400 : 800));
+
+        // Chờ 70s sau khi hoàn tất lượt trước rồi mới tiếp tục click tạo account máy kế tiếp
+        regStore.autoLoop.phase = 'cooldown';
+        for (let sec = 70; sec > 0; sec--) {
+          if (!regStore.autoLoop?.running) break;
+          regStore.autoLoop.statusText = `Chờ ${sec}s trước lượt kế tiếp…`;
+          const kept = await sleepInterruptible(1000, () => !regStore.autoLoop?.running);
+          if (!kept) break;
+        }
       }
     } finally {
       autoRegLoopWorkerRunning = false;
@@ -1924,113 +1755,41 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      const preId = `pre_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-      precheckJobs.set(preId, { done: false, realJobId: '' });
-      setActiveRegJob({
-        slotKey,
-        jobId: preId,
-        provider,
-        platform: payload.platform,
-        status: 'checking_proxy',
-        step: 'Đang kiểm tra IP proxy…',
-        logLine: 'Đang kiểm tra IP proxy…',
-        startedAt: Date.now(),
-      });
-
-      (async () => {
-        try {
-          if (!payload.proxy) {
-            const px = await waitForDifferentProxyIp({
-              onUpdate: (msg) => {
-                if (regStore.activeJob?.jobId === preId) {
-                  regStore.activeJob.step = msg;
-                  regStore.activeJob.logLine = msg;
-                }
-              },
-              maxRounds: 10,
-            });
-            if (!px.ok) {
-              clearActiveRegJob(preId);
-              precheckJobs.set(preId, { done: true, status: 502, body: { ok: false, pending: false, msg: px.msg || 'Proxy chưa đổi IP' } });
-              return;
-            }
-            if (px.ip) {
-              regStore.lastRegIp = px.ip;
-              regStore.lastRegIpAt = Date.now();
-              persistRegStore();
-            }
-            if (regStore.activeJob?.jobId === preId) {
-              const m = `IP ${px.ip || 'OK'} — đang gửi yêu cầu tạo account…`;
-              regStore.activeJob.step = m;
-              regStore.activeJob.logLine = m;
-            }
-          }
-
-          const up = await vubelFetch('/shopee/reg', 'POST', payload);
-          const j = up.json || {};
-          if (!up.ok || j.ok === false) {
-            clearActiveRegJob(preId);
-            precheckJobs.set(preId, {
-              done: true,
-              status: upstreamErrStatus(up.status),
-              body: {
-                ok: false,
-                pending: false,
-                error: j.error || '',
-                msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
-              },
-            });
-            return;
-          }
-          if (j.pending && j.jobId && slotKey) {
-            precheckJobs.set(preId, { done: false, realJobId: j.jobId });
-            setActiveRegJob({
-              slotKey,
-              jobId: j.jobId,
-              provider,
-              platform: payload.platform,
-              status: j.status || 'pending',
-              step: j.step || '',
-              logLine: maskBrandText(j.message || j.step || `Tạo Account mới (${provider} · ${payload.platform})…`),
-              startedAt: Date.now(),
-            });
-            watchPendingRegJob(j.jobId, slotKey);
-            return;
-          }
-          clearActiveRegJob(preId);
-          let savedItem = null;
-          if (!j.pending && j.data && slotKey) {
-            savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
-          }
-          precheckJobs.set(preId, {
-            done: true,
-            status: 200,
-            body: {
-              ok: true,
-              pending: false,
-              jobId: j.jobId || null,
-              status: j.status || null,
-              data: savedItem?.data || j.data || null,
-              sheet: j.sheet || null,
-              item: savedItem,
-              msg: maskBrandText(j.message || ''),
-            },
-          });
-        } catch (err) {
-          clearActiveRegJob(preId);
-          precheckJobs.set(preId, { done: true, status: 502, body: { ok: false, pending: false, msg: err.message || 'Lỗi tạo account' } });
-        } finally {
-          setTimeout(() => precheckJobs.delete(preId), 5 * 60 * 1000).unref();
-        }
-      })();
-
+      const up = await vubelFetch('/shopee/reg', 'POST', payload);
+      const j = up.json || {};
+      if (!up.ok || j.ok === false) {
+        return sendJson(res, upstreamErrStatus(up.status), {
+          ok: false,
+          error: j.error || '',
+          msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
+        });
+      }
+      let savedItem = null;
+      if (j.pending && j.jobId && slotKey) {
+        setActiveRegJob({
+          slotKey,
+          jobId: j.jobId,
+          provider,
+          platform: payload.platform,
+          status: j.status || 'pending',
+          step: j.step || '',
+          logLine: maskBrandText(j.message || j.step || `Tạo Account mới (${provider} · ${payload.platform})…`),
+          startedAt: Date.now(),
+        });
+        watchPendingRegJob(j.jobId, slotKey);
+      } else if (!j.pending && j.data && slotKey) {
+        clearActiveRegJob(j.jobId || '');
+        savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
+      }
       return sendJson(res, 200, {
         ok: true,
-        pending: true,
-        jobId: preId,
-        status: 'checking_proxy',
-        step: 'Đang kiểm tra IP proxy…',
-        message: 'Đang kiểm tra IP proxy…',
+        pending: Boolean(j.pending),
+        jobId: j.jobId || null,
+        status: j.status || null,
+        data: savedItem?.data || j.data || null,
+        sheet: j.sheet || null,
+        item: savedItem,
+        msg: maskBrandText(j.message || ''),
       });
     }
 
@@ -2074,31 +1833,10 @@ const server = http.createServer(async (req, res) => {
 
     if (p === '/api/reg-acc/status' && req.method === 'GET') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
-      let jobId = String(reqUrl.searchParams.get('jobId') || '').trim();
+      const jobId = String(reqUrl.searchParams.get('jobId') || '').trim();
       const slotKey = String(reqUrl.searchParams.get('slotKey') || '').trim();
       if (!/^[a-zA-Z0-9_-]{3,80}$/.test(jobId)) {
         return sendJson(res, 400, { ok: false, msg: 'jobId không hợp lệ' });
-      }
-      if (jobId.startsWith('pre_')) {
-        const pre = precheckJobs.get(jobId);
-        if (pre?.done) {
-          precheckJobs.delete(jobId);
-          return sendJson(res, pre.status || 200, pre.body);
-        }
-        if (pre?.realJobId) {
-          jobId = pre.realJobId;
-        } else if (regStore.activeJob?.jobId === jobId) {
-          return sendJson(res, 200, {
-            ok: true,
-            pending: true,
-            jobId,
-            status: regStore.activeJob.status || 'checking_proxy',
-            step: regStore.activeJob.step || 'Đang kiểm tra IP proxy…',
-            message: regStore.activeJob.logLine || 'Đang kiểm tra IP proxy…',
-          });
-        } else {
-          return sendJson(res, 200, { ok: false, pending: false, msg: 'Tiến trình kiểm tra proxy đã kết thúc' });
-        }
       }
       const up = await vubelFetch(`/shopee/reg/status?jobId=${encodeURIComponent(jobId)}`, 'GET');
       const j = up.json || {};
