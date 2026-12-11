@@ -68,6 +68,7 @@ const REG_SAVED_FILE = process.env.REG_SAVED_FILE
   ? path.resolve(process.env.REG_SAVED_FILE)
   : (fs.existsSync('/data') ? '/data/.reg-saved.json' : path.join(__dirname, '.reg-saved.json'));
 const regActiveJobWatchers = new Set();
+const restoreWatchTokens = new Map();
 let autoRegLoopWorkerRunning = false;
 function defaultAutoLoopState() {
   return {
@@ -90,6 +91,7 @@ let regStore = {
   settings: { addressText: '', vouchersBySlot: {} },
   activeJob: null,
   autoLoop: defaultAutoLoopState(),
+  restoreWatchBySlot: {},
 };
 try {
   if (fs.existsSync(REG_SAVED_FILE)) {
@@ -98,6 +100,9 @@ try {
       if (raw.historyBySlot && typeof raw.historyBySlot === 'object') {
         regStore.historyBySlot = raw.historyBySlot;
         regStore.selectedBySlot = raw.selectedBySlot || {};
+        if (raw.restoreWatchBySlot && typeof raw.restoreWatchBySlot === 'object') {
+          regStore.restoreWatchBySlot = raw.restoreWatchBySlot;
+        }
         if (raw.autoLoop && typeof raw.autoLoop === 'object') {
           regStore.autoLoop = {
             ...defaultAutoLoopState(),
@@ -1037,9 +1042,157 @@ function mapNodeUpstreamPath(nodeKey, pathname) {
   return pathname;
 }
 
+async function fetchUpstreamLogsBaseline(node, deviceId) {
+  try {
+    const r = await node.request('GET', `/api/device/${deviceId}/logs`, {}, null, true);
+    if (r.statusCode !== 200) return { baselineTsMs: 0, lastCmdId: 0 };
+    const j = JSON.parse(r.body.toString('utf8'));
+    const items = Array.isArray(j?.items) ? j.items : [];
+    let maxTs = 0;
+    let maxCmd = 0;
+    for (const it of items) {
+      const t = Date.parse(String(it?.ts || ''));
+      if (!Number.isNaN(t) && t > maxTs) maxTs = t;
+      const c = Number(it?.cmdId) || 0;
+      if (c > maxCmd) maxCmd = c;
+    }
+    return { baselineTsMs: maxTs, lastCmdId: maxCmd };
+  } catch {
+    return { baselineTsMs: 0, lastCmdId: 0 };
+  }
+}
+
+async function sendUpstreamWifiCommand(node, deviceId) {
+  const payload = JSON.stringify({ type: 'wifi', payload: '{}' });
+  await node.ensureLoggedIn(false);
+  let r = await node.request(
+    'POST',
+    `/api/device/${deviceId}/command`,
+    { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+    Buffer.from(payload),
+    true
+  );
+  node.ingestSetCookies(r.headers['set-cookie']);
+  if (r.statusCode === 401) {
+    await node.ensureLoggedIn(true);
+    r = await node.request(
+      'POST',
+      `/api/device/${deviceId}/command`,
+      { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+      Buffer.from(payload),
+      true
+    );
+    node.ingestSetCookies(r.headers['set-cookie']);
+  }
+  return r.statusCode >= 200 && r.statusCode < 300;
+}
+
+function findMatchedRestoreProxyLog(items, w) {
+  if (!Array.isArray(items) || !items.length || !w) return null;
+  const fresh = items.filter((it) => {
+    const t = Date.parse(String(it?.ts || ''));
+    const byTs = w.baselineTsMs > 0 ? (!Number.isNaN(t) && t > w.baselineTsMs) : true;
+    const cmdId = Number(it?.cmdId) || 0;
+    const byCmd = w.commandId > 0
+      ? cmdId >= w.commandId
+      : (w.baselineCmdId > 0 ? cmdId > w.baselineCmdId : true);
+    return byTs && byCmd;
+  });
+  if (!fresh.length) return null;
+  const tail = fresh.slice(-3);
+  for (let i = tail.length - 1; i >= 0; i--) {
+    if (/kiểm tra ip thực tế của proxy/i.test(String(tail[i]?.text || ''))) {
+      return tail[i];
+    }
+  }
+  return null;
+}
+
+function startRestoreProxyWatcher(node, deviceId, commandId = 0, baseline = { baselineTsMs: 0, lastCmdId: 0 }) {
+  if (!regStore.restoreWatchBySlot || typeof regStore.restoreWatchBySlot !== 'object') {
+    regStore.restoreWatchBySlot = {};
+  }
+  const token = `${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  restoreWatchTokens.set(node.key, token);
+  regStore.restoreWatchBySlot[node.key] = {
+    slotKey: node.key,
+    deviceId: Number(deviceId),
+    commandId: Number(commandId) || 0,
+    startedAt: Date.now(),
+    baselineTsMs: Number(baseline?.baselineTsMs) || 0,
+    baselineCmdId: Number(baseline?.lastCmdId) || 0,
+    matchedAt: 0,
+    matchedText: '',
+    wifiSent: false,
+    acknowledged: false,
+    status: 'watching',
+    token,
+  };
+  persistRegStore();
+  watchRestoreLogsForNode(node, token);
+}
+
+function watchRestoreLogsForNode(node, expectedToken = '') {
+  const w = regStore.restoreWatchBySlot?.[node.key];
+  if (!w || w.status !== 'watching') return;
+  const token = expectedToken || w.token || `${Date.now()}`;
+  restoreWatchTokens.set(node.key, token);
+
+  (async () => {
+    try {
+      for (let i = 0; i < 420; i++) {
+        if (restoreWatchTokens.get(node.key) !== token) return;
+        const cur = regStore.restoreWatchBySlot?.[node.key];
+        if (!cur || cur.status !== 'watching') return;
+        if (Date.now() - (Number(cur.startedAt) || 0) > 15 * 60 * 1000) {
+          cur.status = 'idle';
+          persistRegStore();
+          return;
+        }
+        try {
+          await node.ensureLoggedIn(false);
+          let r = await node.request('GET', `/api/device/${cur.deviceId}/logs`, {}, null, true);
+          node.ingestSetCookies(r.headers['set-cookie']);
+          if (r.statusCode === 401) {
+            await node.ensureLoggedIn(true);
+            r = await node.request('GET', `/api/device/${cur.deviceId}/logs`, {}, null, true);
+            node.ingestSetCookies(r.headers['set-cookie']);
+          }
+          if (r.statusCode === 200) {
+            const j = JSON.parse(r.body.toString('utf8'));
+            const hit = findMatchedRestoreProxyLog(j?.items, cur);
+            if (hit && !cur.wifiSent) {
+              cur.wifiSent = true;
+              cur.matchedAt = Date.now();
+              cur.matchedText = String(hit.text || '');
+              await sendUpstreamWifiCommand(node, cur.deviceId).catch(() => {});
+              cur.status = 'waiting_confirm';
+              cur.acknowledged = false;
+              persistRegStore();
+              return;
+            }
+          }
+        } catch {}
+        await new Promise((r) => setTimeout(r, 2200));
+      }
+    } catch {}
+  })();
+}
+
 async function handleNodeProxy(node, req, res, reqUrl) {
   const fullPath = mapNodeUpstreamPath(node.key, reqUrl.pathname) + reqUrl.search;
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : await readRequestBody(req);
+
+  let cmdType = '';
+  let cmdDeviceId = 0;
+  const cmdMatch = req.method === 'POST' && fullPath.match(/^\/api\/device\/(\d+)\/command(?:\?|$)/);
+  if (cmdMatch && body) {
+    try {
+      const parsedReq = JSON.parse(body.toString('utf8'));
+      cmdType = String(parsedReq?.type || '');
+      cmdDeviceId = Number(cmdMatch[1]) || 0;
+    } catch {}
+  }
 
   const forwardHeaders = {};
   for (const [k, v] of Object.entries(req.headers)) {
@@ -1050,6 +1203,9 @@ async function handleNodeProxy(node, req, res, reqUrl) {
   if (body && body.length > 0) forwardHeaders['content-length'] = String(body.length);
 
   await node.ensureLoggedIn(false);
+  const restoreBaseline = (cmdType === 'restore' && cmdDeviceId > 0)
+    ? await fetchUpstreamLogsBaseline(node, cmdDeviceId)
+    : null;
   let up = await node.request(req.method, fullPath, forwardHeaders, body, true);
   node.ingestSetCookies(up.headers['set-cookie']);
 
@@ -1067,6 +1223,9 @@ async function handleNodeProxy(node, req, res, reqUrl) {
   if (ct && ct.includes('application/json')) {
     try {
       const json = maskJsonDeep(JSON.parse(responseBody.toString('utf8')), node.key);
+      if (cmdType === 'restore' && cmdDeviceId > 0 && up.statusCode === 200 && json?.ok) {
+        startRestoreProxyWatcher(node, cmdDeviceId, json.commandId || 0, restoreBaseline || { baselineTsMs: 0, lastCmdId: 0 });
+      }
       responseBody = Buffer.from(JSON.stringify(json));
     } catch {}
   }
@@ -2135,6 +2294,19 @@ const server = http.createServer(async (req, res) => {
       const node = nodes.get(apiNodeMatch[1]);
       if (!node) return sendJson(res, 404, { ok: false, msg: 'Unknown node' });
 
+      if (p === `/api/nodes/${node.key}/restore-watch` && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, watch: regStore.restoreWatchBySlot?.[node.key] || null });
+      }
+      if (p === `/api/nodes/${node.key}/restore-watch/ack` && req.method === 'POST') {
+        const cur = regStore.restoreWatchBySlot?.[node.key];
+        if (cur) {
+          cur.acknowledged = true;
+          cur.status = 'idle';
+          persistRegStore();
+        }
+        return sendJson(res, 200, { ok: true, watch: cur || null });
+      }
+
       if (p === `/rt/${node.key}/hub` && req.method === 'GET' && (req.headers.accept || '').includes('text/event-stream')) {
         await node.ensureLoggedIn(false);
         return handleSseProxy(node, req, res, reqUrl);
@@ -2306,6 +2478,11 @@ server.listen(PORT, HOST, async () => {
   ]);
   if (regStore.autoLoop?.running) {
     ensureAutoRegLoopWorker();
+  }
+  for (const n of nodes.values()) {
+    if (regStore.restoreWatchBySlot?.[n.key]?.status === 'watching') {
+      watchRestoreLogsForNode(n);
+    }
   }
 });
 

@@ -322,6 +322,11 @@ class PhoneSlot {
         <span>Hết hạn: <b id="${k}-end">—</b></span>
       </div>
 
+      <div class="phone-restore-notice" id="${k}-restoreNotice" hidden>
+        <span class="phone-restore-notice-txt" id="${k}-restoreNoticeTxt">✔ Đã khôi phục backup và cài Wifi</span>
+        <button type="button" class="btn sm" id="${k}-restoreConfirmBtn">Xác nhận</button>
+      </div>
+
       <div class="phone-body">
         <section class="screen-card" id="${k}-screenCard">
           <div class="screen-bar">
@@ -697,6 +702,7 @@ class PhoneSlot {
     this.el('rotateIpBtn').addEventListener('click', () => {
       if (confirm(`[${this.label}] Đổi sang IP mạng khác?`)) this.cmd('rotateIp', {});
     });
+    this.el('restoreConfirmBtn')?.addEventListener('click', () => this.ackRestoreNotice());
   }
 
   updateLinkPills() {
@@ -965,6 +971,7 @@ class PhoneSlot {
         this.stopView();
         this.setOff(BUSY_MSG);
       }
+      if (type === 'restore') this.syncRestoreWatch();
       toast(`[${this.label}] Đã gửi: ${NAMES[type] || type}`);
     } catch (e) { this.errToast(e); }
   }
@@ -1832,8 +1839,42 @@ class PhoneSlot {
     startHub();
   }
 
+  renderRestoreWatch(w) {
+    const box = this.el('restoreNotice');
+    const txt = this.el('restoreNoticeTxt');
+    if (!box) return;
+    if (w && w.status === 'waiting_confirm' && !w.acknowledged) {
+      if (txt) txt.textContent = '✔ Đã khôi phục backup và cài Wifi';
+      box.hidden = false;
+    } else {
+      box.hidden = true;
+    }
+  }
+
+  async syncRestoreWatch() {
+    clearTimeout(this.restoreWatchT);
+    this.restoreWatchT = null;
+    try {
+      const j = await api(`${this.apiBase()}/restore-watch`);
+      const w = j?.watch || null;
+      this.renderRestoreWatch(w);
+      if (w && w.status === 'watching') {
+        this.restoreWatchT = setTimeout(() => this.syncRestoreWatch(), 2200);
+      }
+    } catch {}
+  }
+
+  async ackRestoreNotice() {
+    try {
+      await post(`${this.apiBase()}/restore-watch/ack`, {});
+    } catch {}
+    const box = this.el('restoreNotice');
+    if (box) box.hidden = true;
+  }
+
   async reloadAll() {
     this.stopView();
+    this.syncRestoreWatch();
     if (await this.loadDevice()) {
       this.loadBackups();
       this.loadAuto();
@@ -1846,6 +1887,8 @@ class PhoneSlot {
   }
 
   dispose() {
+    clearTimeout(this.restoreWatchT);
+    this.restoreWatchT = null;
     this.stopView();
     if (this.hub) { try { this.hub.stop(); } catch {} this.hub = null; }
   }
