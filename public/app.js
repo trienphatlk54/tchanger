@@ -1,11 +1,44 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function parseAnyDate(s) {
+  if (s == null || s === '') return null;
+  if (typeof s === 'number' && Number.isFinite(s)) {
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const txt = String(s).trim();
+  if (!txt) return null;
+  if (/^\d{10,15}$/.test(txt)) {
+    const d = new Date(Number(txt));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  let m = txt.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (m) {
+    const yr = m[6].length === 2 ? 2000 + Number(m[6]) : Number(m[6]);
+    const d = new Date(yr, Number(m[5]) - 1, Number(m[4]), Number(m[1]), Number(m[2]), Number(m[3] || 0));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  m = txt.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (m) {
+    const yr = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const d = new Date(yr, Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(txt);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 const dt = (s) => {
   if (!s) return '—';
-  const txt = String(s).trim();
-  if (/^\d{1,2}:\d{2}(:\d{2})?\s+\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(txt)) return txt;
-  const d = new Date(txt);
-  return Number.isNaN(d.getTime()) ? txt : d.toLocaleString('vi-VN', { hour12: false });
+  const d = parseAnyDate(s);
+  if (!d) return String(s).trim() || '—';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${mi}:${ss}`;
 };
 const mb = (b) => (b ? (b / 1048576).toFixed(1) + ' MB' : '—');
 const gb = (b) => ((b || 0) / 1073741824).toFixed(2) + ' GB';
@@ -3198,8 +3231,8 @@ function renderRegResult(slot) {
 
 function dtShort(v) {
   if (!v) return '—';
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return String(v);
+  const d = parseAnyDate(v);
+  if (!d) return String(v);
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const hh = String(d.getHours()).padStart(2, '0');
@@ -3209,9 +3242,8 @@ function dtShort(v) {
 
 function regItemTimeMs(it) {
   const rawT = regApiCreatedAt(it, it?.data);
-  if (typeof rawT === 'number' && Number.isFinite(rawT)) return rawT;
-  const parsed = Date.parse(String(rawT || ''));
-  if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+  const d = parseAnyDate(rawT);
+  if (d) return d.getTime();
   return Number(it?.createdAt) || Number(it?.updatedAt) || 0;
 }
 
