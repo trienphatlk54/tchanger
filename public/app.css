@@ -1062,7 +1062,14 @@ table.bk tr.bk-row-hit > td {
   transition: background-color 0.25s ease;
 }
 
-.bknote { cursor: pointer; max-width: 140px; word-break: break-word; }
+.bknote {
+  cursor: pointer;
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+}
 .bkbtns { display: flex; gap: 4px; flex-wrap: nowrap; }
 .pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 

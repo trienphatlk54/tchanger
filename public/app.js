@@ -1688,7 +1688,7 @@ class PhoneSlot {
       <td class="nowrap">${esc(b.model || '—')}${b.android ? `<div class="small mute">A${esc(b.android)}</div>` : ''}</td>
       <td>${b.restoreCount || 0}</td>
       <td class="nowrap"><b>${stLabel}</b><div class="small mute">${b.hasData ? mb(b.sizeBytes) : '—'}</div></td>
-      <td class="bknote" data-act="note" data-bid="${b.id}">${b.note ? esc(b.note) : '<span class="mute">+ ghi chú</span>'}</td>
+      <td class="bknote" data-act="note" data-bid="${b.id}" title="${b.note ? esc(b.note) : 'Thêm ghi chú'}">${b.note ? esc(b.note) : '<span class="mute">+ ghi chú</span>'}</td>
       <td class="nowrap">${b.hasCookie ? `<button type="button" class="btn sm soft" data-act="ck" data-bid="${b.id}">Xem</button>` : '—'}${isOnMachine ? ` <button type="button" class="btn sm ghost" data-act="rck" data-bid="${b.id}">🔄</button>` : ''}</td>
       <td><div class="bkbtns">${b.hasData && !b.locked ? `<button type="button" class="btn sm soft" data-act="res" data-bid="${b.id}">Restore</button>` : ''}<button type="button" class="btn sm danger" data-act="del" data-bid="${b.id}">Xoá</button></div></td>
     </tr>`;
