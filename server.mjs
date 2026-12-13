@@ -944,6 +944,20 @@ if (process.env.UPSTREAM2_BASE) {
     })
   );
 }
+const upstream3Base = (process.env.UPSTREAM3_BASE || 'https://logacloud.accshopee.com').trim();
+if (upstream3Base) {
+  nodes.set(
+    'n3',
+    new UpstreamNode({
+      key: 'n3',
+      label: 'Máy 3',
+      baseUrl: upstream3Base,
+      username: process.env.UPSTREAM3_USER || process.env.UPSTREAM_USER || '',
+      password: process.env.UPSTREAM3_PASS || process.env.UPSTREAM_PASS || '',
+      defaultDeviceId: process.env.DEFAULT_DEVICE3_ID || 31,
+    })
+  );
+}
 
 function readRequestBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {

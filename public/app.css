@@ -202,21 +202,29 @@ body {
   width: 100%;
   max-width: none;
   margin: 0;
-  padding: 12px 16px 20px;
+  padding: 10px 12px 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
-/* Dual-Phone Parallel Grid */
+/* Multi-Phone Parallel Grid (3 columns on wide desktop, 2 on medium, 1 on narrow) */
 .dual-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(390px, 1fr));
+  gap: 10px;
   align-items: start;
 }
 
-@media (max-width: 1220px) {
+@media (min-width: 1380px) {
+  .dual-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1379px) and (min-width: 980px) {
+  .dual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 979px) {
   .dual-grid { grid-template-columns: 1fr; }
 }
 
@@ -1301,6 +1309,113 @@ table.rot-table th, table.rot-table td {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Compact 3-column balancing so text, tables & buttons stay visible */
+@media (min-width: 1380px) {
+  .dual-grid .phone-card {
+    padding: 9px;
+    gap: 8px;
+  }
+  .dual-grid .phone-head {
+    gap: 5px;
+  }
+  .dual-grid .phone-head h2 {
+    font-size: 13.5px;
+  }
+  .dual-grid .phone-meta {
+    font-size: 11px;
+  }
+  .dual-grid .phone-body {
+    grid-template-columns: minmax(140px, var(--phone-col-w, 196px)) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .dual-grid .screen-stage {
+    min-height: 315px;
+  }
+  .dual-grid .screen-card {
+    padding: 6px;
+    gap: 5px;
+  }
+  .dual-grid .screen-bar {
+    font-size: 10.5px;
+    gap: 4px;
+  }
+  .dual-grid .keys {
+    gap: 4px;
+  }
+  .dual-grid .keys button {
+    padding: 5px 2px;
+    font-size: 10.5px;
+  }
+  .dual-grid .phone-size-bar button {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+  .dual-grid .tablist button {
+    padding: 6px 6px;
+    font-size: 11px;
+  }
+  .dual-grid .panel {
+    padding: 8px;
+    gap: 7px;
+  }
+  .dual-grid .btn.sm {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  .dual-grid .q-box {
+    padding: 7px 8px;
+    gap: 5px;
+  }
+  .dual-grid .q-row1 > .btn.sm {
+    padding: 4px 5px;
+    font-size: 10.5px;
+  }
+  .dual-grid .q-row1 > .input-group {
+    flex: 1 1 110px;
+    min-width: 105px;
+  }
+  .dual-grid .q-gen-row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .dual-grid .q-gen-row > .q-voucher-grp {
+    flex: 1 1 150px;
+  }
+  .dual-grid .q-gen-row > .btn.sm {
+    padding: 3px 6px;
+    font-size: 10.5px;
+    height: 25px;
+  }
+  .dual-grid .reg-row1 {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .dual-grid .reg-row1 select {
+    flex: 1 1 78px;
+    font-size: 10.5px;
+    height: 26px;
+  }
+  .dual-grid .reg-row1 .btn.sm {
+    padding: 3px 7px;
+    font-size: 10.5px;
+    height: 26px;
+  }
+  .dual-grid table.reg-tbl {
+    font-size: 10px;
+  }
+  .dual-grid table.reg-tbl thead th,
+  .dual-grid table.reg-tbl tbody td {
+    padding: 3px 2px;
+  }
+  .dual-grid table.reg-hist-tbl {
+    font-size: 10px;
+  }
+  .dual-grid table.reg-hist-tbl thead th,
+  .dual-grid table.reg-hist-tbl tbody td {
+    padding: 2px 3px;
+  }
 }
 
 /* Native Modal Dialogs */

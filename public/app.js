@@ -749,16 +749,18 @@ class PhoneSlot {
   }
 
   initPhoneSizeControls() {
-    const DEF_W = 256;
+    const getDefW = () => (window.innerWidth >= 1380 && appState.slots.size >= 3 ? 196 : 256);
+    const DEF_W = getDefW();
     const MIN_W = 148;
     const MAX_W = 480;
-    const STEP = 32;
+    const STEP = 28;
     const apply = (rawW, persist = true) => {
-      const w = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(rawW) || DEF_W)));
+      const defNow = getDefW();
+      const w = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(rawW) || defNow)));
       this._phoneColW = w;
       const body = this.el('phoneBody');
       if (body) {
-        if (w === DEF_W) body.style.removeProperty('--phone-col-w');
+        if (w === defNow) body.style.removeProperty('--phone-col-w');
         else body.style.setProperty('--phone-col-w', `${w}px`);
       }
       const up = this.el('sizeUpBtn');
@@ -767,7 +769,7 @@ class PhoneSlot {
       if (down) down.disabled = w <= MIN_W;
       if (persist) {
         try {
-          if (w === DEF_W) localStorage.removeItem(`tc-phone-w-${this.key}`);
+          if (w === defNow) localStorage.removeItem(`tc-phone-w-${this.key}`);
           else localStorage.setItem(`tc-phone-w-${this.key}`, String(w));
         } catch {}
       }
@@ -778,9 +780,9 @@ class PhoneSlot {
       if (Number.isFinite(sv) && sv >= MIN_W && sv <= MAX_W) savedW = sv;
     } catch {}
     apply(savedW, false);
-    this.el('sizeUpBtn')?.addEventListener('click', () => apply((this._phoneColW || DEF_W) + STEP));
-    this.el('sizeResetBtn')?.addEventListener('click', () => apply(DEF_W));
-    this.el('sizeDownBtn')?.addEventListener('click', () => apply((this._phoneColW || DEF_W) - STEP));
+    this.el('sizeUpBtn')?.addEventListener('click', () => apply((this._phoneColW || getDefW()) + STEP));
+    this.el('sizeResetBtn')?.addEventListener('click', () => apply(getDefW()));
+    this.el('sizeDownBtn')?.addEventListener('click', () => apply((this._phoneColW || getDefW()) - STEP));
   }
 
   updateLinkPills() {
