@@ -58,6 +58,8 @@ const PANDA_MERCHANT_ID = process.env.PANDA_MERCHANT_ID || '';
 const VUBEL_API_BASE = (process.env.VUBEL_API_BASE || 'https://dodanhvu.net/v1').replace(/\/+$/, '');
 const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
 const VUBEL_WEB_TOKEN = (process.env.VUBEL_WEB_TOKEN || '').trim();
+const NGANMIU_KEY_1 = (process.env.NGANMIU_KEY_1 || '').trim();
+const NGANMIU_KEY_2 = (process.env.NGANMIU_KEY_2 || '').trim();
 const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1ivIv_PwOkEIxljvJ2qTSuUVnWf7_XNXV2mChmJWNhUU/edit?gid=0#gid=0').trim();
 const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
 const GOOGLE_SHEET_WEBHOOK_URL = (process.env.GOOGLE_SHEET_WEBHOOK_URL || '').trim();
@@ -460,8 +462,8 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
   const j = up.json || {};
   if (!up.ok || j.ok === false) {
     const err = maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`);
-    if (provider === 'nganmiu') await handleNganmiuRegFailure(err);
-    return { ok: false, error: err };
+    const nganmiuSwitch = provider === 'nganmiu' ? await handleNganmiuRegFailure(err) : null;
+    return { ok: false, error: err, nganmiuSwitch };
   }
   if (!j.pending && j.data) {
     const savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
@@ -506,8 +508,8 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
       return { ok: true, data: savedItem?.data || sj.data, sheet: sj.sheet || null, item: savedItem };
     }
     const err = maskBrandText(sj.message || sj.msg || sj.error || 'Tạo account thất bại');
-    if (provider === 'nganmiu') await handleNganmiuRegFailure(err);
-    return { ok: false, error: err };
+    const nganmiuSwitch = provider === 'nganmiu' ? await handleNganmiuRegFailure(err) : null;
+    return { ok: false, error: err, nganmiuSwitch };
   }
   clearActiveRegJob(j.jobId);
   return { ok: false, error: 'Quá thời gian chờ phản hồi từ cổng OTP' };
@@ -564,6 +566,29 @@ function ensureAutoRegLoopWorker() {
               }
             },
           });
+          if (res && !res.ok && res.nganmiuSwitch?.switched && res.nganmiuSwitch?.synced && regStore.autoLoop?.running) {
+            regStore.autoLoop.logs.unshift({
+              ts: Date.now(),
+              slotKey: node.key,
+              slotLabel: node.label,
+              ok: false,
+              detail: `${res.error} → Đã đổi Key Nganmiu #${res.nganmiuSwitch.activeIdx + 1}, đang thử lại…`,
+            });
+            persistRegStore();
+            res = await executeSingleRegAttempt({
+              slotKey: node.key,
+              provider,
+              platform: 'mobile',
+              allowBackSo,
+              tabId: `tc_${node.key}`,
+              onStatus: (ph, msg) => {
+                if (regStore.autoLoop) {
+                  regStore.autoLoop.phase = ph;
+                  regStore.autoLoop.statusText = `${node.label}: ${msg}`;
+                }
+              },
+            });
+          }
         } catch (e) {
           res = { ok: false, error: e.message || 'Lỗi tạo account' };
         } finally {
@@ -583,12 +608,20 @@ function ensureAutoRegLoopWorker() {
           });
         } else {
           regStore.autoLoop.failCount = (regStore.autoLoop.failCount || 0) + 1;
+          let errDetail = res?.error || 'Tạo account thất bại';
+          if (res?.nganmiuSwitch?.switched) {
+            errDetail += res.nganmiuSwitch.synced
+              ? ` · Đã đổi sang Key #${res.nganmiuSwitch.activeIdx + 1}`
+              : ` · Đổi Key #${res.nganmiuSwitch.activeIdx + 1} thất bại (${res.nganmiuSwitch.syncError || 'thiếu VUBEL_WEB_TOKEN'})`;
+          } else if (res?.nganmiuSwitch?.reason && provider === 'nganmiu') {
+            errDetail += ` · ${res.nganmiuSwitch.reason}`;
+          }
           regStore.autoLoop.logs.unshift({
             ts: Date.now(),
             slotKey: node.key,
             slotLabel: node.label,
             ok: false,
-            detail: res?.error || 'Tạo account thất bại',
+            detail: errDetail,
           });
         }
         if (regStore.autoLoop.logs.length > 100) regStore.autoLoop.logs.length = 100;
@@ -1375,11 +1408,11 @@ function ensureRegSettings() {
   }
   if (!Array.isArray(regStore.settings.nganmiuKeys)) {
     const legacy = String(regStore.settings.nganmiuKey || '').trim();
-    regStore.settings.nganmiuKeys = [legacy, ''];
+    regStore.settings.nganmiuKeys = [legacy || NGANMIU_KEY_1, NGANMIU_KEY_2];
   }
   regStore.settings.nganmiuKeys = [
-    String(regStore.settings.nganmiuKeys[0] || '').trim(),
-    String(regStore.settings.nganmiuKeys[1] || '').trim(),
+    String(regStore.settings.nganmiuKeys[0] || NGANMIU_KEY_1 || '').trim(),
+    String(regStore.settings.nganmiuKeys[1] || NGANMIU_KEY_2 || '').trim(),
   ];
   let idx = regStore.settings.nganmiuActiveIdx === 1 ? 1 : 0;
   if (!regStore.settings.nganmiuKeys[idx] && regStore.settings.nganmiuKeys[1 - idx]) {
