@@ -2994,6 +2994,7 @@ async function loadRegAccount(showToast = false) {
   try {
     const j = await api('/api/reg-acc/account');
     appState.regAcc = j;
+    syncNganmiuKeyInput(j);
     applyServerRegHistoryPayload(j);
     syncRegControls();
     if (showToast) toast(`Credits tạo acc: ${j.credits} (hôm nay: ${j.regToday})`);
@@ -3981,11 +3982,72 @@ async function pollRegStatus(slot, jobId, immediateFirst = false) {
 }
 
 let _autoRegLoopBound = false;
+function syncNganmiuKeyInput(info) {
+  const inp = $('autoRegNganmiuKey');
+  if (!inp || !info) return;
+  if (typeof info.nganmiuKey === 'string' && info.nganmiuKey && document.activeElement !== inp) {
+    inp.value = info.nganmiuKey;
+  }
+}
+
+async function saveNganmiuSmsKey() {
+  const inp = $('autoRegNganmiuKey');
+  const btn = $('autoRegNganmiuSaveBtn');
+  const hint = $('autoRegNganmiuHint');
+  const nganmiuKey = String(inp?.value || '').trim();
+  if (!nganmiuKey) {
+    toast('Vui lòng nhập Key SMS Nganmiu', true);
+    inp?.focus();
+    return;
+  }
+  if (btn) btn.disabled = true;
+  try {
+    let j = await post('/api/reg-acc/sms-key', { nganmiuKey });
+    if (j.needsWebToken) {
+      const tok = window.prompt('Chưa có Vubel Web Token để đồng bộ lên dodanhvu.net.\nDán vubel_token (hoặc để trống nếu chỉ lưu tạm):', '');
+      if (tok && tok.trim()) {
+        j = await post('/api/reg-acc/sms-key', { nganmiuKey, vubelWebToken: tok.trim() });
+      }
+    }
+    if (hint) {
+      hint.textContent = j.synced ? '✔ Đã đồng bộ' : '⚠ Chưa đồng bộ web (thiếu token)';
+    }
+    toast(j.msg || 'Đã lưu Key SMS Nganmiu', !j.synced);
+    if (j.synced) loadRegAccount();
+  } catch (e) {
+    if (String(e.message || '').toLowerCase().includes('token') || String(e.message || '').includes('đăng nhập')) {
+      const tok = window.prompt('Vubel Web Token hết hạn hoặc chưa hợp lệ.\nDán vubel_token mới từ dodanhvu.net để đồng bộ:', '');
+      if (tok && tok.trim()) {
+        try {
+          const j2 = await post('/api/reg-acc/sms-key', { nganmiuKey, vubelWebToken: tok.trim() });
+          if (hint) hint.textContent = j2.synced ? '✔ Đã đồng bộ' : '';
+          toast(j2.msg || 'Đã cập nhật Key SMS Nganmiu');
+          loadRegAccount();
+          return;
+        } catch (e2) {
+          toast(e2.message || 'Không lưu được Key SMS Nganmiu', true);
+          return;
+        }
+      }
+    }
+    toast(e.message || 'Không lưu được Key SMS Nganmiu', true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function bindAutoRegLoopEvents() {
   if (_autoRegLoopBound) return;
   _autoRegLoopBound = true;
   $('autoRegLoopStartBtn')?.addEventListener('click', () => startAutoRegLoop());
   $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
+  $('autoRegNganmiuSaveBtn')?.addEventListener('click', () => saveNganmiuSmsKey());
+  $('autoRegNganmiuKey')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      saveNganmiuSmsKey();
+    }
+  });
 }
 
 let _autoRegLoopTimer = null;
@@ -4038,6 +4100,7 @@ function renderAutoRegLoop() {
 
 function applyAutoLoopPayload(j) {
   if (!j || !j.autoLoop) return;
+  syncNganmiuKeyInput(j);
   const prevLen = appState.autoRegLoop?.logs?.length || 0;
   appState.autoRegLoop = j.autoLoop;
   if (j.autoLoop.running && j.autoLoop.currentSlotKey) {
