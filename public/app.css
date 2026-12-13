@@ -321,9 +321,9 @@ body {
 }
 
 .topbar-voucher-grp {
-  width: 215px;
+  width: 175px;
   max-width: 100%;
-  flex: 0 1 215px;
+  flex: 0 1 175px;
 }
 .topbar-voucher-grp input {
   padding: 4px 7px;
@@ -368,12 +368,14 @@ body {
 .phone-side-acc.is-empty {
   color: var(--muted);
 }
+.btn.soft.phone-side-acc.is-todo,
 .phone-side-acc.is-todo {
   background: color-mix(in srgb, var(--ok) 22%, var(--card));
   border-color: var(--ok);
   color: var(--ok);
   font-weight: 700;
 }
+.btn.soft.phone-side-acc.is-done,
 .phone-side-acc.is-done {
   background: color-mix(in srgb, var(--bad) 20%, var(--card));
   border-color: var(--bad);
