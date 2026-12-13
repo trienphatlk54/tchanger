@@ -1453,14 +1453,26 @@ async function syncNganmiuKeyToVubel(key, tokenOverride = '') {
   try {
     const up = await vubelWebFetch('/user/tokens', 'POST', { nganmiu: cleanKey }, activeWebToken);
     if (!up.ok) {
+      const isAuthErr = up.status === 401 || up.status === 403;
+      if (isAuthErr && regStore.settings && regStore.settings.vubelWebToken === activeWebToken) {
+        regStore.settings.vubelWebToken = '';
+        persistRegStore();
+      }
       return {
         synced: false,
-        needsWebToken: up.status === 401 || up.status === 403,
+        needsWebToken: isAuthErr,
         status: up.status,
         error: maskBrandText(up.json?.error || up.json?.message || `Lỗi cập nhật (${up.status})`),
       };
     }
-    return { synced: true, needsWebToken: false, error: '' };
+    let tokenCheck = null;
+    try {
+      const chk = await vubelWebFetch('/user/check-token', 'POST', { type: 'nganmiu', value: cleanKey }, activeWebToken);
+      if (chk.ok && chk.json) {
+        tokenCheck = { valid: Boolean(chk.json.ok), msg: String(chk.json.msg || '') };
+      }
+    } catch {}
+    return { synced: true, needsWebToken: false, error: '', tokenCheck };
   } catch (e) {
     return { synced: false, needsWebToken: false, error: e.message || 'Lỗi kết nối dodanhvu.net' };
   }
@@ -2274,13 +2286,17 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      const tokWarn = syncRes.tokenCheck && syncRes.tokenCheck.valid === false
+        ? ` — Cảnh báo: Key NganMiu #${rot.nganmiuActiveIdx + 1} báo "${syncRes.tokenCheck.msg || 'Token không hợp lệ'}"`
+        : '';
       return sendJson(res, 200, {
         ok: true,
         synced: Boolean(syncRes.synced),
         needsWebToken: Boolean(syncRes.needsWebToken),
+        tokenCheck: syncRes.tokenCheck || null,
         ...rot,
         msg: syncRes.synced
-          ? `Đã lưu 2 Key Nganmiu & đồng bộ Key #${rot.nganmiuActiveIdx + 1} lên hệ thống`
+          ? `Đã lưu 2 Key Nganmiu & đồng bộ Key #${rot.nganmiuActiveIdx + 1} lên hệ thống${tokWarn}`
           : 'Đã lưu 2 Key Nganmiu (cần VUBEL_WEB_TOKEN để đồng bộ lên dodanhvu.net)',
       });
     }

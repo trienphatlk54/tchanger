@@ -70,7 +70,7 @@ const appState = {
 };
 
 const REG_PROVIDERS = [
-  'nganmiu', 'bossotp', 'smsbower', 'otistx', 'ironsim', 'funotp',
+  'nganmiu', 'nvtotp', 'bossotp', 'smsbower', 'otistx', 'ironsim', 'funotp',
   'chaycode', 'dvdd', 'otp365', 'gsmotp5s', 'cmsnpa', '9router', '3682sms',
 ];
 
@@ -2835,14 +2835,18 @@ function syncRegControls() {
   const active = appState.regActive;
   const info = appState.regAcc;
   const configured = new Set(info?.smsConfigured || []);
+  const allProviders = [...REG_PROVIDERS];
+  for (const p of configured) {
+    if (p && !allProviders.includes(p)) allProviders.push(p);
+  }
 
   for (const s of appState.slots.values()) {
     const sel = s.el('regProvider');
     if (sel) {
       const prev = sel.value;
       const ordered = [
-        ...REG_PROVIDERS.filter((p) => configured.has(p)),
-        ...REG_PROVIDERS.filter((p) => !configured.has(p)),
+        ...allProviders.filter((p) => configured.has(p)),
+        ...allProviders.filter((p) => !configured.has(p)),
       ];
       sel.innerHTML = ordered
         .map((p) => `<option value="${esc(p)}">${esc(p)}${configured.has(p) ? ' ✓' : ''}</option>`)
