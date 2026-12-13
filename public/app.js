@@ -434,10 +434,6 @@ class PhoneSlot {
                   </div>
                 </div>
                 <div class="q-gen-row" id="${k}-qGenRow">
-                  <div class="input-group q-voucher-grp">
-                    <input id="${k}-qVoucherBox" maxlength="2000" placeholder="Voucher…">
-                    <button type="button" class="btn sm soft" id="${k}-qVoucherBtn">Gửi voucher</button>
-                  </div>
                   <button type="button" class="btn sm soft" id="${k}-qGenNameBtn" data-qgen="name">Tạo tên</button>
                   <button type="button" class="btn sm soft" id="${k}-qGenPhoneBtn" data-qgen="phone">Tạo SĐT</button>
                   <button type="button" class="btn sm soft" id="${k}-qGenAddrBtn" data-qgen="addr">Tạo địa chỉ</button>
@@ -683,24 +679,6 @@ class PhoneSlot {
     this.el('qWifiBtn').addEventListener('click', () => this.cmd('wifi', {}));
     this.el('qTxtBtn').addEventListener('click', () => this.doSendText(this.el('qTxtBox')));
     this.el('qTxtBox').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendText(this.el('qTxtBox')); });
-    const vBox = this.el('qVoucherBox');
-    if (vBox) {
-      try {
-        const sv = localStorage.getItem(`tc-voucher-${k}`);
-        if (sv !== null) vBox.value = sv;
-      } catch {}
-      let vSyncT = null;
-      vBox.addEventListener('input', () => {
-        const val = vBox.value;
-        try { localStorage.setItem(`tc-voucher-${k}`, val); } catch {}
-        clearTimeout(vSyncT);
-        vSyncT = setTimeout(() => {
-          post('/api/app-settings', { voucherSlotKey: k, voucherValue: val }).catch(() => {});
-        }, 350);
-      });
-      vBox.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doSendVoucher(); });
-    }
-    this.el('qVoucherBtn')?.addEventListener('click', () => this.doSendVoucher());
     this.el('qJumpCurBtn')?.addEventListener('click', () => this.jumpToCurrentBackupRow('q'));
     let justDraggedGenAt = 0;
     for (const btn of this.root.querySelectorAll('[data-qgen]')) {
@@ -1070,9 +1048,12 @@ class PhoneSlot {
   }
 
   doSendVoucher() {
-    const inp = this.el('qVoucherBox');
-    const t = inp ? inp.value : '';
-    if (!t.trim()) { toast('Nhập voucher cần gửi', true); return; }
+    const inp = $('globalVoucherBox');
+    let t = inp ? inp.value : '';
+    if (!t) {
+      try { t = localStorage.getItem('tc-global-voucher') || ''; } catch {}
+    }
+    if (!t.trim()) { toast('Nhập voucher cần gửi ở thanh điều hướng', true); inp?.focus(); return; }
     if (!this.P) { toast(`[${this.label}] Màn hình chưa kết nối`, true); return; }
     this.P.pasteText(t);
     toast(`[${this.label}] Đã gửi voucher`);
@@ -2295,6 +2276,7 @@ async function boot() {
   }
   if (nodeList[0]) setFocusedSlot(nodeList[0].key);
   initGlobalPhoneSizeControls();
+  bindGlobalVoucherControls();
 
   const localActiveJob = loadLocalActiveRegJob();
   if (localActiveJob && localActiveJob.jobId && appState.slots.has(localActiveJob.slotKey)) {
@@ -2326,21 +2308,31 @@ async function loadAppSettings() {
       } else if (appState.addressText) {
         post('/api/app-settings', { addressText: appState.addressText }).catch(() => {});
       }
-      const vouchers = j.vouchersBySlot || {};
-      for (const s of appState.slots.values()) {
-        const vBox = s.el('qVoucherBox');
-        if (!vBox) continue;
+      const vBox = $('globalVoucherBox');
+      if (vBox) {
         let locHasKey = false;
         let locVal = '';
         try {
-          const raw = localStorage.getItem(`tc-voucher-${s.key}`);
-          if (raw !== null) { locHasKey = true; locVal = raw; }
+          const raw = localStorage.getItem('tc-global-voucher');
+          if (raw !== null) {
+            locHasKey = true;
+            locVal = raw;
+          } else {
+            for (const s of appState.slots.values()) {
+              const oldRaw = localStorage.getItem(`tc-voucher-${s.key}`);
+              if (oldRaw) { locHasKey = true; locVal = oldRaw; break; }
+            }
+          }
         } catch {}
-        if (!locHasKey && vouchers[s.key]) {
-          vBox.value = vouchers[s.key];
-          try { localStorage.setItem(`tc-voucher-${s.key}`, vouchers[s.key]); } catch {}
-        } else if (locHasKey && !vouchers[s.key] && locVal) {
-          post('/api/app-settings', { voucherSlotKey: s.key, voucherValue: locVal }).catch(() => {});
+        const srvVoucher = String(j.globalVoucher || Object.values(j.vouchersBySlot || {}).find((v) => String(v || '').trim()) || '');
+        if (!locHasKey && srvVoucher) {
+          vBox.value = srvVoucher;
+          try { localStorage.setItem('tc-global-voucher', srvVoucher); } catch {}
+        } else if (locHasKey) {
+          vBox.value = locVal;
+          if (!j.globalVoucher && locVal) {
+            post('/api/app-settings', { globalVoucher: locVal }).catch(() => {});
+          }
         }
       }
     }
@@ -3069,6 +3061,7 @@ function markRegFieldSent(slot, itemId, field = 'other') {
   item.updatedAt = Date.now();
   saveSlotRegStoreLocal(slot);
   renderRegHistory(slot);
+  syncFloatingRegButtons(slot);
   post('/api/reg-acc/mark-sent', {
     slotKey: slot.key,
     id: targetId,
@@ -3109,6 +3102,40 @@ function selectNextUnusedRegAccount(slot) {
   toast(`[${slot.label}] Đã chọn acc tiếp theo: ${picked.data?.username || picked.id}`);
 }
 
+let _globalVoucherBound = false;
+function bindGlobalVoucherControls() {
+  const vBox = $('globalVoucherBox');
+  const vBtn = $('globalVoucherBtn');
+  if (vBox) {
+    try {
+      const sv = localStorage.getItem('tc-global-voucher');
+      if (sv !== null) vBox.value = sv;
+    } catch {}
+  }
+  if (_globalVoucherBound) return;
+  _globalVoucherBound = true;
+  let vSyncT = null;
+  vBox?.addEventListener('input', () => {
+    const val = vBox.value;
+    try { localStorage.setItem('tc-global-voucher', val); } catch {}
+    clearTimeout(vSyncT);
+    vSyncT = setTimeout(() => {
+      post('/api/app-settings', { globalVoucher: val }).catch(() => {});
+    }, 350);
+  });
+  const sendGlobalVoucher = () => {
+    const target = appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+    if (!target) { toast('Chưa có máy nào', true); return; }
+    target.doSendVoucher();
+  };
+  vBox?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      sendGlobalVoucher();
+    }
+  });
+  vBtn?.addEventListener('click', sendGlobalVoucher);
+}
 let _globalPhoneSizeBound = false;
 function initGlobalPhoneSizeControls() {
   const DEF_W = 240;
@@ -3213,20 +3240,29 @@ function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null, prese
 
 function syncFloatingRegButtons(slot) {
   const d = slot.regState?.data || {};
+  const itemId = slot.regState?.itemId || slot.regSelectedId || '';
+  const item = itemId ? (slot.regHistory || []).find((x) => x.id === itemId) : null;
+  const isDone = Boolean(item && item.sentUser && item.sentPass);
   for (const id of ['floatUserBtn', 'sideUserBtn']) {
     const uBtn = slot.el(id);
     if (uBtn) {
+      const hasVal = Boolean(d.username);
       uBtn.textContent = d.username || 'User: —';
-      uBtn.title = d.username ? `Username: ${d.username} (Click để gửi)` : 'Chưa có Username';
-      uBtn.classList.toggle('is-empty', !d.username);
+      uBtn.title = d.username ? `Username: ${d.username} (${isDone ? 'Đã làm' : 'Chưa làm'} — Click để gửi)` : 'Chưa có Username';
+      uBtn.classList.toggle('is-empty', !hasVal);
+      uBtn.classList.toggle('is-todo', hasVal && !isDone);
+      uBtn.classList.toggle('is-done', hasVal && isDone);
     }
   }
   for (const id of ['floatPassBtn', 'sidePassBtn']) {
     const pBtn = slot.el(id);
     if (pBtn) {
+      const hasVal = Boolean(d.password);
       pBtn.textContent = d.password || 'Pass: —';
-      pBtn.title = d.password ? `Mật khẩu: ${d.password} (Click để gửi)` : 'Chưa có Mật khẩu';
-      pBtn.classList.toggle('is-empty', !d.password);
+      pBtn.title = d.password ? `Mật khẩu: ${d.password} (${isDone ? 'Đã làm' : 'Chưa làm'} — Click để gửi)` : 'Chưa có Mật khẩu';
+      pBtn.classList.toggle('is-empty', !hasVal);
+      pBtn.classList.toggle('is-todo', hasVal && !isDone);
+      pBtn.classList.toggle('is-done', hasVal && isDone);
     }
   }
 }

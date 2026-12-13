@@ -138,6 +138,7 @@ try {
             nganmiuKey: nganmiuKeys[activeIdx] || legacyKey || '',
             vubelWebToken: String(raw.settings.vubelWebToken || '').trim(),
             vubelApiKey: String(raw.settings.vubelApiKey || '').trim(),
+            globalVoucher: String(raw.settings.globalVoucher || ''),
           };
         }
       } else {
@@ -2011,10 +2012,12 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/app-settings' && req.method === 'GET') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
       const st = regStore.settings || { addressText: '', vouchersBySlot: {} };
+      const fallbackVoucher = Object.values(st.vouchersBySlot || {}).find((v) => String(v || '').trim()) || '';
       return sendJson(res, 200, {
         ok: true,
         addressText: String(st.addressText || ''),
         vouchersBySlot: st.vouchersBySlot || {},
+        globalVoucher: String(st.globalVoucher ?? fallbackVoucher ?? ''),
       });
     }
 
@@ -2032,6 +2035,9 @@ const server = http.createServer(async (req, res) => {
       if ('addressText' in body) {
         regStore.settings.addressText = String(body.addressText || '').slice(0, 20000);
       }
+      if ('globalVoucher' in body) {
+        regStore.settings.globalVoucher = String(body.globalVoucher || '').slice(0, 2000);
+      }
       if (body.voucherSlotKey && ('voucherValue' in body)) {
         const sk = String(body.voucherSlotKey).trim().slice(0, 32);
         if (sk) {
@@ -2045,6 +2051,7 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         addressText: regStore.settings.addressText || '',
         vouchersBySlot: regStore.settings.vouchersBySlot || {},
+        globalVoucher: String(regStore.settings.globalVoucher || ''),
       });
     }
 

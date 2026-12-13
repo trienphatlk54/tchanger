@@ -320,6 +320,23 @@ body {
   cursor: default;
 }
 
+.topbar-voucher-grp {
+  width: 215px;
+  max-width: 100%;
+  flex: 0 1 215px;
+}
+.topbar-voucher-grp input {
+  padding: 4px 7px;
+  font-size: 11.5px;
+  height: 28px;
+}
+.topbar-voucher-grp .btn.sm {
+  padding: 4px 8px;
+  font-size: 11.5px;
+  height: 28px;
+  white-space: nowrap;
+}
+
 .phone-side-send {
   display: flex;
   flex-direction: column;
@@ -350,6 +367,18 @@ body {
 }
 .phone-side-acc.is-empty {
   color: var(--muted);
+}
+.phone-side-acc.is-todo {
+  background: color-mix(in srgb, var(--ok) 22%, var(--card));
+  border-color: var(--ok);
+  color: var(--ok);
+  font-weight: 700;
+}
+.phone-side-acc.is-done {
+  background: color-mix(in srgb, var(--bad) 20%, var(--card));
+  border-color: var(--bad);
+  color: var(--bad);
+  font-weight: 700;
 }
 
 @media (max-width: 768px) {
@@ -506,6 +535,16 @@ canvas.phone-canvas {
 }
 .phone-gen-acc-btn.is-empty {
   color: rgba(240, 246, 252, 0.55);
+}
+.phone-gen-acc-btn.is-todo {
+  background: rgba(22, 163, 74, 0.88);
+  border-color: rgba(74, 222, 128, 0.85);
+  color: #fff;
+}
+.phone-gen-acc-btn.is-done {
+  background: rgba(220, 38, 38, 0.88);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fff;
 }
 @media (max-width: 768px) {
   .phone-gen-float {
