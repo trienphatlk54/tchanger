@@ -361,12 +361,6 @@ class PhoneSlot {
       </div>
 
       <div class="phone-body" id="${k}-phoneBody">
-        <div class="phone-nav-left" id="${k}-navLeft">
-          <button type="button" id="${k}-backBtn">◀<br>Back</button>
-          <button type="button" id="${k}-homeBtn">●<br>Home</button>
-          <button type="button" id="${k}-recentBtn">▤<br>Đa nhiệm</button>
-          <button type="button" id="${k}-reconnBtn">↻<br>Nối lại</button>
-        </div>
         <section class="screen-card" id="${k}-screenCard">
           <div class="screen-bar">
             <span id="${k}-stat" class="mono">Đang kết nối…</span>
@@ -389,18 +383,33 @@ class PhoneSlot {
               <button type="button" class="phone-gen-btn" data-qgen="addr">Tạo địa chỉ</button>
             </div>
           </div>
+          <div class="keys mobile-only-keys">
+            <button type="button" data-nav="back">◀ Back</button>
+            <button type="button" data-nav="home">● Home</button>
+            <button type="button" data-nav="recent">▤ Đa nhiệm</button>
+            <button type="button" data-nav="reconn">↻ Nối lại</button>
+          </div>
         </section>
 
-        <aside class="phone-side-send" id="${k}-sideSend" aria-label="Gửi nhanh vào máy ${esc(this.label)}">
-          <div class="phone-side-title">Gửi nhanh</div>
-          <button type="button" class="btn sm soft phone-side-acc is-empty" id="${k}-sideUserBtn" data-float-reg="username" title="Chưa có Username">User: —</button>
-          <button type="button" class="btn sm soft phone-side-acc is-empty" id="${k}-sidePassBtn" data-float-reg="password" title="Chưa có Mật khẩu">Pass: —</button>
-          <button type="button" class="btn sm soft" id="${k}-sideVoucherBtn" data-float-voucher>Gửi voucher</button>
-          <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
-          <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
-          <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
-          <button type="button" class="btn sm ghost" id="${k}-sideWifiBtn">Cài Wifi</button>
-          <button type="button" class="btn sm" id="${k}-sideNextAccBtn" title="Chọn acc chưa làm mới nhất">Acc tiếp theo</button>
+        <aside class="phone-side-send" id="${k}-sideSend" aria-label="Chức năng nhanh ${esc(this.label)}">
+          <div class="phone-side-box">
+            <button type="button" class="btn sm ghost" id="${k}-sideWifiBtn">Cài Wifi</button>
+          </div>
+          <div class="phone-side-box">
+            <button type="button" class="btn sm" id="${k}-sideNextAccBtn" title="Chọn acc chưa làm mới nhất">Acc tiếp theo</button>
+            <button type="button" class="btn sm soft phone-side-acc is-empty" id="${k}-sideUserBtn" data-float-reg="username" title="Chưa có Username">User: —</button>
+            <button type="button" class="btn sm soft phone-side-acc is-empty" id="${k}-sidePassBtn" data-float-reg="password" title="Chưa có Mật khẩu">Pass: —</button>
+            <button type="button" class="btn sm soft" id="${k}-sideVoucherBtn" data-float-voucher>Gửi voucher</button>
+            <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
+            <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
+            <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
+          </div>
+          <div class="phone-side-box phone-side-nav">
+            <button type="button" class="btn sm soft" id="${k}-backBtn">◀ Back</button>
+            <button type="button" class="btn sm soft" id="${k}-homeBtn">● Home</button>
+            <button type="button" class="btn sm soft" id="${k}-recentBtn">▤ Đa nhiệm</button>
+            <button type="button" class="btn sm soft" id="${k}-reconnBtn">↻ Nối lại</button>
+          </div>
         </aside>
       </div>
 
@@ -648,6 +657,15 @@ class PhoneSlot {
     this.el('homeBtn').addEventListener('click', () => this.P?.key(this.P.KEY.HOME));
     this.el('recentBtn').addEventListener('click', () => this.P?.key(this.P.KEY.APP_SWITCH));
     this.el('reconnBtn').addEventListener('click', () => this.reconnect());
+    for (const btn of this.root.querySelectorAll('[data-nav]')) {
+      btn.addEventListener('click', () => {
+        const nav = btn.dataset.nav;
+        if (nav === 'back') this.P?.back();
+        else if (nav === 'home') this.P?.key(this.P.KEY.HOME);
+        else if (nav === 'recent') this.P?.key(this.P.KEY.APP_SWITCH);
+        else if (nav === 'reconn') this.reconnect();
+      });
+    }
 
     for (const btn of this.root.querySelectorAll('[data-cmd]')) {
       btn.addEventListener('click', () => {
