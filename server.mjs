@@ -2244,8 +2244,8 @@ const server = http.createServer(async (req, res) => {
       const vubelWebToken = String(body.vubelWebToken || '').trim();
       const vubelApiKey = 'vubelApiKey' in body ? String(body.vubelApiKey || '').trim() : undefined;
 
-      if (!key1 && !key2) {
-        return sendJson(res, 400, { ok: false, msg: 'Vui lòng nhập ít nhất 1 Key SMS Nganmiu' });
+      if (!key1 && !key2 && !vubelApiKey && !vubelWebToken) {
+        return sendJson(res, 400, { ok: false, msg: 'Vui lòng nhập Key Vubel hoặc ít nhất 1 Key SMS Nganmiu' });
       }
       st.nganmiuKeys = [key1, key2];
       if (body.activeIdx === 0 || body.activeIdx === 1) {
@@ -2257,7 +2257,7 @@ const server = http.createServer(async (req, res) => {
         st.nganmiuSessionCount = 0;
       }
       if (body.resetCount) st.nganmiuSessionCount = 0;
-      st.nganmiuKey = st.nganmiuKeys[st.nganmiuActiveIdx] || key1 || key2;
+      st.nganmiuKey = st.nganmiuKeys[st.nganmiuActiveIdx] || key1 || key2 || '';
       if (vubelWebToken) st.vubelWebToken = vubelWebToken;
       if (vubelApiKey !== undefined && vubelApiKey) st.vubelApiKey = vubelApiKey;
       persistRegStore();
@@ -2272,6 +2272,16 @@ const server = http.createServer(async (req, res) => {
             msg: maskBrandText(chk.json?.message || chk.json?.error || `Key Vubel không hợp lệ (${chk.status})`),
           });
         }
+      }
+
+      if (!st.nganmiuKey) {
+        return sendJson(res, 200, {
+          ok: true,
+          synced: Boolean(vubelApiKey),
+          needsWebToken: false,
+          ...getNganmiuRotationState(),
+          msg: vubelApiKey ? 'Đã lưu & xác thực Key Vubel' : 'Đã lưu cấu hình',
+        });
       }
 
       const syncRes = await syncNganmiuKeyToVubel(st.nganmiuKey, vubelWebToken);

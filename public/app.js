@@ -2994,6 +2994,27 @@ async function loadRegHistoryFromServer() {
   } catch {}
 }
 
+const REG_KEYS_CACHE_LS = 'tc_reg_keys_v1';
+let _regKeysRestored = false;
+
+function saveLocalRegKeysCache(cfg) {
+  try {
+    const cur = JSON.parse(localStorage.getItem(REG_KEYS_CACHE_LS) || '{}');
+    const next = {
+      vubelApiKey: cfg.vubelApiKey || cur.vubelApiKey || '',
+      nganmiuKey1: ('nganmiuKey1' in cfg) ? cfg.nganmiuKey1 : (cur.nganmiuKey1 || ''),
+      nganmiuKey2: ('nganmiuKey2' in cfg) ? cfg.nganmiuKey2 : (cur.nganmiuKey2 || ''),
+    };
+    localStorage.setItem(REG_KEYS_CACHE_LS, JSON.stringify(next));
+  } catch {}
+}
+
+function readLocalRegKeysCache() {
+  try {
+    return JSON.parse(localStorage.getItem(REG_KEYS_CACHE_LS) || '{}') || {};
+  } catch { return {}; }
+}
+
 async function loadRegAccount(showToast = false) {
   try {
     const j = await api('/api/reg-acc/account');
@@ -3004,6 +3025,21 @@ async function loadRegAccount(showToast = false) {
     if (showToast) toast(`Credits tạo acc: ${j.credits} (hôm nay: ${j.regToday})`);
   } catch (e) {
     if (e.message !== 'auth') {
+      if (!_regKeysRestored) {
+        _regKeysRestored = true;
+        const cached = readLocalRegKeysCache();
+        if (cached.vubelApiKey) {
+          try {
+            await post('/api/reg-acc/sms-key', {
+              vubelApiKey: cached.vubelApiKey,
+              nganmiuKey1: cached.nganmiuKey1 || '',
+              nganmiuKey2: cached.nganmiuKey2 || '',
+            });
+            return await loadRegAccount(showToast);
+          } catch {}
+        }
+      }
+      syncRegControls();
       for (const s of appState.slots.values()) {
         const pill = s.el('regPill');
         if (pill) { pill.textContent = 'Lỗi key'; pill.className = 'pill bad'; }
@@ -4039,9 +4075,9 @@ async function saveNganmiuSmsKeys(opts = {}) {
   const vubelWebToken = String(webTokInp?.value || '').trim();
   const nganmiuKey1 = String(inp1?.value || '').trim();
   const nganmiuKey2 = String(inp2?.value || '').trim();
-  if (!nganmiuKey1 && !nganmiuKey2) {
-    toast('Vui lòng nhập ít nhất 1 Key SMS Nganmiu', true);
-    inp1?.focus();
+  if (!nganmiuKey1 && !nganmiuKey2 && !vubelApiKey && !vubelWebToken) {
+    toast('Vui lòng nhập Key Vubel hoặc ít nhất 1 Key SMS Nganmiu', true);
+    vubelInp?.focus();
     return;
   }
   if (saveBtn) saveBtn.disabled = true;
@@ -4055,7 +4091,7 @@ async function saveNganmiuSmsKeys(opts = {}) {
       ...opts,
     };
     let j = await post('/api/reg-acc/sms-key', payload);
-    if (j.needsWebToken && !vubelWebToken) {
+    if (j.needsWebToken && (nganmiuKey1 || nganmiuKey2) && !vubelWebToken) {
       const tok = window.prompt('Chưa có VUBEL_WEB_TOKEN để đồng bộ lên dodanhvu.net.\nDán vubel_token (hoặc để trống nếu chỉ lưu tạm):', '');
       if (tok && tok.trim()) {
         j = await post('/api/reg-acc/sms-key', {
@@ -4065,8 +4101,10 @@ async function saveNganmiuSmsKeys(opts = {}) {
       }
     }
     if (webTokInp && vubelWebToken && j.synced) webTokInp.value = '';
+    saveLocalRegKeysCache({ vubelApiKey: j.vubelApiKey || vubelApiKey, nganmiuKey1, nganmiuKey2 });
     syncNganmiuKeyInput(j);
-    toast(j.msg || 'Đã lưu Key SMS Nganmiu', !j.synced);
+    const hasNganmiu = Boolean(nganmiuKey1 || nganmiuKey2);
+    toast(j.msg || 'Đã lưu cấu hình', hasNganmiu && !j.synced);
     if (j.synced || vubelApiKey) loadRegAccount();
   } catch (e) {
     if (String(e.message || '').toLowerCase().includes('token') || String(e.message || '').includes('đăng nhập')) {
