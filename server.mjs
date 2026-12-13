@@ -1540,7 +1540,7 @@ function extractSheetId(urlOrId) {
 }
 
 async function ensureVubelSheetLinked(force = false) {
-  if (!VUBEL_API_KEY || !VUBEL_SHEET_URL) return null;
+  if (!getVubelApiKey() || !VUBEL_SHEET_URL) return null;
   const targetId = extractSheetId(VUBEL_SHEET_URL);
   try {
     if (!force) {
@@ -2272,6 +2272,7 @@ const server = http.createServer(async (req, res) => {
             msg: maskBrandText(chk.json?.message || chk.json?.error || `Key Vubel không hợp lệ (${chk.status})`),
           });
         }
+        ensureVubelSheetLinked(false).catch(() => {});
       }
 
       if (!st.nganmiuKey) {
