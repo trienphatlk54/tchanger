@@ -361,6 +361,12 @@ class PhoneSlot {
       </div>
 
       <div class="phone-body" id="${k}-phoneBody">
+        <div class="phone-nav-left" id="${k}-navLeft">
+          <button type="button" id="${k}-backBtn">◀<br>Back</button>
+          <button type="button" id="${k}-homeBtn">●<br>Home</button>
+          <button type="button" id="${k}-recentBtn">▤<br>Đa nhiệm</button>
+          <button type="button" id="${k}-reconnBtn">↻<br>Nối lại</button>
+        </div>
         <section class="screen-card" id="${k}-screenCard">
           <div class="screen-bar">
             <span id="${k}-stat" class="mono">Đang kết nối…</span>
@@ -383,21 +389,6 @@ class PhoneSlot {
               <button type="button" class="phone-gen-btn" data-qgen="addr">Tạo địa chỉ</button>
             </div>
           </div>
-          <div class="keys">
-            <button type="button" id="${k}-backBtn">◀ Back</button>
-            <button type="button" id="${k}-homeBtn">● Home</button>
-            <button type="button" id="${k}-recentBtn">▤ Đa nhiệm</button>
-            <button type="button" id="${k}-reconnBtn">↻ Nối lại</button>
-          </div>
-          <div class="phone-size-bar" id="${k}-sizeBar">
-            <button type="button" id="${k}-sizeUpBtn" title="Phóng to bảng phone" aria-label="Phóng to">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-            </button>
-            <button type="button" id="${k}-sizeResetBtn" title="Khôi phục kích thước gốc">Kích thước gốc</button>
-            <button type="button" id="${k}-sizeDownBtn" title="Thu nhỏ bảng phone" aria-label="Thu nhỏ">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-            </button>
-          </div>
         </section>
 
         <aside class="phone-side-send" id="${k}-sideSend" aria-label="Gửi nhanh vào máy ${esc(this.label)}">
@@ -408,6 +399,8 @@ class PhoneSlot {
           <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
           <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
           <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
+          <button type="button" class="btn sm ghost" id="${k}-sideWifiBtn">Cài Wifi</button>
+          <button type="button" class="btn sm" id="${k}-sideNextAccBtn" title="Chọn acc chưa làm mới nhất">Acc tiếp theo</button>
         </aside>
       </div>
 
@@ -718,6 +711,8 @@ class PhoneSlot {
       this.doSendVoucher();
     });
     this.el('sideVoucherBtn')?.addEventListener('click', () => this.doSendVoucher());
+    this.el('sideWifiBtn')?.addEventListener('click', () => this.cmd('wifi', {}));
+    this.el('sideNextAccBtn')?.addEventListener('click', () => selectNextUnusedRegAccount(this));
     setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
     this.el('regRefreshBtn').addEventListener('click', () => loadRegAccount(true));
     this.el('regStartBtn').addEventListener('click', () => startRegAcc(this));
@@ -756,44 +751,6 @@ class PhoneSlot {
       if (confirm(`[${this.label}] Đổi sang IP mạng khác?`)) this.cmd('rotateIp', {});
     });
     this.el('restoreConfirmBtn')?.addEventListener('click', () => this.ackRestoreNotice());
-    this.initPhoneSizeControls();
-  }
-
-  initPhoneSizeControls() {
-    const getDefW = () => (window.innerWidth >= 1380 && appState.slots.size >= 3 ? 172 : 256);
-    const DEF_W = getDefW();
-    const MIN_W = 148;
-    const MAX_W = 480;
-    const STEP = 28;
-    const apply = (rawW, persist = true) => {
-      const defNow = getDefW();
-      const w = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(rawW) || defNow)));
-      this._phoneColW = w;
-      const body = this.el('phoneBody');
-      if (body) {
-        if (w === defNow) body.style.removeProperty('--phone-col-w');
-        else body.style.setProperty('--phone-col-w', `${w}px`);
-      }
-      const up = this.el('sizeUpBtn');
-      const down = this.el('sizeDownBtn');
-      if (up) up.disabled = w >= MAX_W;
-      if (down) down.disabled = w <= MIN_W;
-      if (persist) {
-        try {
-          if (w === defNow) localStorage.removeItem(`tc-phone-w-${this.key}`);
-          else localStorage.setItem(`tc-phone-w-${this.key}`, String(w));
-        } catch {}
-      }
-    };
-    let savedW = DEF_W;
-    try {
-      const sv = Number(localStorage.getItem(`tc-phone-w-${this.key}`));
-      if (Number.isFinite(sv) && sv >= MIN_W && sv <= MAX_W) savedW = sv;
-    } catch {}
-    apply(savedW, false);
-    this.el('sizeUpBtn')?.addEventListener('click', () => apply((this._phoneColW || getDefW()) + STEP));
-    this.el('sizeResetBtn')?.addEventListener('click', () => apply(getDefW()));
-    this.el('sizeDownBtn')?.addEventListener('click', () => apply((this._phoneColW || getDefW()) - STEP));
   }
 
   updateLinkPills() {
@@ -2319,6 +2276,7 @@ async function boot() {
     renderRegHistory(slot);
   }
   if (nodeList[0]) setFocusedSlot(nodeList[0].key);
+  initGlobalPhoneSizeControls();
 
   const localActiveJob = loadLocalActiveRegJob();
   if (localActiveJob && localActiveJob.jobId && appState.slots.has(localActiveJob.slotKey)) {
@@ -3105,9 +3063,72 @@ function markRegFieldSent(slot, itemId, field = 'other') {
 function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
   if (!val) return;
   if (!slot.P) { toast(`[${slot.label}] Màn hình chưa kết nối`, true); return; }
+  if (fieldKey === 'username' || fieldKey === 'password') {
+    const targetId = itemId || slot.regState?.itemId || slot.regSelectedId || '';
+    const item = targetId ? (slot.regHistory || []).find((x) => x.id === targetId) : null;
+    if (item && item.sentUser && item.sentPass) {
+      const accName = item.data?.username || val;
+      if (!confirm(`[${slot.label}] Cảnh báo trùng acc: Tài khoản "${accName}" đã ở trạng thái ĐÃ LÀM.\nBạn vẫn muốn tiếp tục gửi ${label}?`)) {
+        return;
+      }
+    }
+  }
   slot.P.pasteText(val);
   toast(`[${slot.label}] Đã gửi ${label} vào máy`);
   markRegFieldSent(slot, itemId, fieldKey || 'other');
+}
+
+function selectNextUnusedRegAccount(slot) {
+  const unused = [...(slot.regHistory || [])]
+    .filter((it) => !(it.sentUser && it.sentPass))
+    .sort((a, b) => regItemTimeMs(b) - regItemTimeMs(a));
+  if (!unused.length) {
+    toast(`[${slot.label}] Không còn acc chưa làm`, true);
+    return;
+  }
+  const picked = unused[0];
+  selectRegHistoryItem(slot, picked.id);
+  toast(`[${slot.label}] Đã chọn acc tiếp theo: ${picked.data?.username || picked.id}`);
+}
+
+let _globalPhoneSizeBound = false;
+function initGlobalPhoneSizeControls() {
+  const DEF_W = 290;
+  const MIN_W = 150;
+  const MAX_W = 520;
+  const STEP = 30;
+  const applyAll = (rawW, persist = true) => {
+    const w = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(rawW) || DEF_W)));
+    appState.globalPhoneW = w;
+    for (const s of appState.slots.values()) {
+      const body = s.el('phoneBody');
+      if (body) {
+        if (w === DEF_W) body.style.removeProperty('--phone-col-w');
+        else body.style.setProperty('--phone-col-w', `${w}px`);
+      }
+    }
+    const up = $('globalSizeUpBtn');
+    const down = $('globalSizeDownBtn');
+    if (up) up.disabled = w >= MAX_W;
+    if (down) down.disabled = w <= MIN_W;
+    if (persist) {
+      try {
+        if (w === DEF_W) localStorage.removeItem('tc-phone-w-all');
+        else localStorage.setItem('tc-phone-w-all', String(w));
+      } catch {}
+    }
+  };
+  let savedW = DEF_W;
+  try {
+    const sv = Number(localStorage.getItem('tc-phone-w-all'));
+    if (Number.isFinite(sv) && sv >= MIN_W && sv <= MAX_W) savedW = sv;
+  } catch {}
+  applyAll(savedW, false);
+  if (_globalPhoneSizeBound) return;
+  _globalPhoneSizeBound = true;
+  $('globalSizeUpBtn')?.addEventListener('click', () => applyAll((appState.globalPhoneW || DEF_W) + STEP));
+  $('globalSizeResetBtn')?.addEventListener('click', () => applyAll(DEF_W));
+  $('globalSizeDownBtn')?.addEventListener('click', () => applyAll((appState.globalPhoneW || DEF_W) - STEP));
 }
 
 function regApiCreatedAt(src, data = null) {

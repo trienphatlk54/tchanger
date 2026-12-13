@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 3 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=36">
+  <link rel="stylesheet" href="/app.css?v=37">
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,15 @@
     <span class="pill active-focus" id="focusPill">Nhận phím: —</span>
     <button type="button" class="btn sm soft" id="reconnectAllBtn" onclick="reconnectAll()" title="Nối lại tất cả máy" aria-label="Nối lại tất cả máy">↻ <span class="reconnect-txt">Nối lại tất cả</span></button>
     <a href="/settings" target="_blank" rel="noopener noreferrer" class="btn sm soft nowrap" id="settingsNavBtn" title="Cài đặt địa chỉ" aria-label="Setting" style="text-decoration:none">⚙ Setting</a>
+    <div class="global-size-bar" id="globalSizeBar" aria-label="Thu phóng tất cả màn hình phone">
+      <button type="button" class="btn sm soft" id="globalSizeUpBtn" title="Phóng to tất cả phone" aria-label="Phóng to tất cả phone">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+      </button>
+      <button type="button" class="btn sm soft nowrap" id="globalSizeResetBtn" title="Khôi phục kích thước gốc tất cả phone">Kích thước gốc</button>
+      <button type="button" class="btn sm soft" id="globalSizeDownBtn" title="Thu nhỏ tất cả phone" aria-label="Thu nhỏ tất cả phone">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+      </button>
+    </div>
     <span class="sp"></span>
     <span class="pill" id="userPill" hidden></span>
     <button type="button" class="btn sm ghost" id="logoutBtn" hidden onclick="localLogout()">Đăng xuất</button>
@@ -252,6 +261,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=51"></script>
+  <script src="/app.js?v=52"></script>
 </body>
 </html>
