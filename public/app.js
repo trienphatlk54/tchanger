@@ -400,7 +400,18 @@ class PhoneSlot {
           </div>
         </section>
 
-        <div class="tabs" id="${k}-tabs">
+        <aside class="phone-side-send" id="${k}-sideSend" aria-label="Gửi nhanh vào máy ${esc(this.label)}">
+          <div class="phone-side-title">Gửi nhanh</div>
+          <button type="button" class="btn sm soft phone-side-acc is-empty" id="${k}-sideUserBtn" data-float-reg="username" title="Chưa có Username">User: —</button>
+          <button type="button" class="btn sm soft phone-side-acc is-empty" id="${k}-sidePassBtn" data-float-reg="password" title="Chưa có Mật khẩu">Pass: —</button>
+          <button type="button" class="btn sm soft" id="${k}-sideVoucherBtn" data-float-voucher>Gửi voucher</button>
+          <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
+          <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
+          <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
+        </aside>
+      </div>
+
+      <div class="tabs" id="${k}-tabs">
           <div class="tablist" focusgroup="tablist nomemory" aria-label="Bảng điều khiển ${esc(this.label)}">
             <button type="button" id="${k}-tab-home" aria-selected="true" focusgroupstart>Tổng quan</button>
             <button type="button" id="${k}-tab-acts" aria-selected="false">Thao tác</button>
@@ -581,7 +592,6 @@ class PhoneSlot {
             </div>
           </div>
         </div>
-      </div>
     `;
     return card;
   }
@@ -707,6 +717,7 @@ class PhoneSlot {
       if (Date.now() - justDraggedGenAt < 250) return;
       this.doSendVoucher();
     });
+    this.el('sideVoucherBtn')?.addEventListener('click', () => this.doSendVoucher());
     setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
     this.el('regRefreshBtn').addEventListener('click', () => loadRegAccount(true));
     this.el('regStartBtn').addEventListener('click', () => startRegAcc(this));
@@ -3163,17 +3174,21 @@ function upsertRegHistoryItem(slot, data, sheet = null, serverItem = null, prese
 
 function syncFloatingRegButtons(slot) {
   const d = slot.regState?.data || {};
-  const uBtn = slot.el('floatUserBtn');
-  const pBtn = slot.el('floatPassBtn');
-  if (uBtn) {
-    uBtn.textContent = d.username || 'User: —';
-    uBtn.title = d.username ? `Username: ${d.username} (Click để gửi)` : 'Chưa có Username';
-    uBtn.classList.toggle('is-empty', !d.username);
+  for (const id of ['floatUserBtn', 'sideUserBtn']) {
+    const uBtn = slot.el(id);
+    if (uBtn) {
+      uBtn.textContent = d.username || 'User: —';
+      uBtn.title = d.username ? `Username: ${d.username} (Click để gửi)` : 'Chưa có Username';
+      uBtn.classList.toggle('is-empty', !d.username);
+    }
   }
-  if (pBtn) {
-    pBtn.textContent = d.password || 'Pass: —';
-    pBtn.title = d.password ? `Mật khẩu: ${d.password} (Click để gửi)` : 'Chưa có Mật khẩu';
-    pBtn.classList.toggle('is-empty', !d.password);
+  for (const id of ['floatPassBtn', 'sidePassBtn']) {
+    const pBtn = slot.el(id);
+    if (pBtn) {
+      pBtn.textContent = d.password || 'Pass: —';
+      pBtn.title = d.password ? `Mật khẩu: ${d.password} (Click để gửi)` : 'Chưa có Mật khẩu';
+      pBtn.classList.toggle('is-empty', !d.password);
+    }
   }
 }
 

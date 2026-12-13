@@ -216,15 +216,15 @@ body {
   align-items: start;
 }
 
-@media (min-width: 1380px) {
+@media (min-width: 1200px) {
   .dual-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
-@media (max-width: 1379px) and (min-width: 980px) {
+@media (max-width: 1199px) and (min-width: 769px) {
   .dual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 979px) {
+@media (max-width: 768px) {
   .dual-grid { grid-template-columns: 1fr; }
 }
 
@@ -295,13 +295,48 @@ body {
 
 .phone-body {
   display: grid;
-  grid-template-columns: minmax(140px, var(--phone-col-w, 256px)) minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 124px;
+  gap: 8px;
+  align-items: stretch;
 }
 
-@media (max-width: 660px) {
+.phone-side-send {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  min-width: 0;
+}
+.phone-side-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+  padding-bottom: 2px;
+  border-bottom: 1px dashed var(--line);
+}
+.phone-side-send .btn.sm {
+  width: 100%;
+  padding: 6px 5px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-side-acc {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px !important;
+}
+.phone-side-acc.is-empty {
+  color: var(--muted);
+}
+
+@media (max-width: 768px) {
   .phone-body { grid-template-columns: 1fr; }
+  .phone-side-send { display: none; }
 }
 
 /* Screen stage */
@@ -360,7 +395,7 @@ canvas.phone-canvas {
   display: block;
   width: 100%;
   height: auto;
-  max-height: calc(var(--phone-col-w, 256px) * 2.18);
+  max-height: calc(var(--phone-col-w, 290px) * 2.18);
   object-fit: contain;
   cursor: crosshair;
   touch-action: none;
@@ -1312,128 +1347,69 @@ table.rot-table th, table.rot-table td {
   white-space: nowrap;
 }
 
-/* Compact 3-column balancing so text, tables & buttons stay visible */
-@media (min-width: 1380px) {
-  .dual-grid .phone-card {
-    padding: 8px;
-    gap: 7px;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .dual-grid .phone-head {
-    gap: 5px;
-  }
-  .dual-grid .phone-head h2 {
-    font-size: 13px;
-  }
-  .dual-grid .phone-meta {
-    font-size: 10.5px;
-  }
-  .dual-grid .phone-body {
-    grid-template-columns: minmax(136px, var(--phone-col-w, 172px)) minmax(0, 1fr);
-    gap: 8px;
-  }
-  .dual-grid .screen-stage {
-    min-height: 275px;
-  }
-  .dual-grid .screen-card {
-    padding: 6px;
-    gap: 5px;
-  }
-  .dual-grid .screen-bar {
-    font-size: 10px;
-    gap: 4px;
-  }
-  .dual-grid .keys {
-    gap: 3px;
-  }
-  .dual-grid .keys button {
-    padding: 4px 2px;
-    font-size: 10px;
-  }
-  .dual-grid .phone-size-bar button {
-    padding: 4px 5px;
-    font-size: 10px;
-  }
-  .dual-grid .tablist {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    mask: none;
-    animation: none;
-  }
-  .dual-grid .tablist button {
-    padding: 5px 6px;
-    font-size: 10.5px;
-  }
-  .dual-grid .panel {
-    padding: 7px;
-    gap: 6px;
-  }
-  .dual-grid .btn.sm {
-    padding: 4px 6px;
-    font-size: 10.5px;
-  }
-  .dual-grid .q-box {
-    padding: 6px 7px;
-    gap: 5px;
-  }
-  .dual-grid .q-row1 > .btn.sm {
-    padding: 4px 5px;
-    font-size: 10.5px;
-  }
-  .dual-grid .q-row1 > .input-group {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-  .dual-grid .q-gen-row {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .dual-grid .q-gen-row > .q-voucher-grp {
-    flex: 1 1 100%;
-  }
-  .dual-grid .q-gen-row > .btn.sm {
-    padding: 3px 6px;
-    font-size: 10.5px;
-    height: 25px;
-  }
-  .dual-grid .reg-row1 {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .dual-grid .reg-row1 select {
-    flex: 1 1 78px;
-    font-size: 10.5px;
-    height: 26px;
-  }
-  .dual-grid .reg-row1 .btn.sm {
-    padding: 3px 7px;
-    font-size: 10.5px;
-    height: 26px;
-  }
-  .dual-grid table.reg-tbl {
-    font-size: 9.5px;
-  }
-  .dual-grid table.reg-tbl thead th,
-  .dual-grid table.reg-tbl tbody td {
-    padding: 3px 2px;
-    white-space: normal;
-    word-break: break-word;
-  }
-  .dual-grid table.reg-tbl .btn.xs {
-    padding: 2px 3px;
-    font-size: 9.5px;
-  }
-  .dual-grid .reg-hist-wrap {
-    width: 100%;
-  }
-  .dual-grid table.reg-hist-tbl {
-    font-size: 9.5px;
-  }
-  .dual-grid table.reg-hist-tbl thead th,
-  .dual-grid table.reg-hist-tbl tbody td {
-    padding: 2px 3px;
-  }
+/* Compact 3-column balancing when tabs sit full-width below phone */
+.dual-grid .phone-card {
+  padding: 9px;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.dual-grid .phone-head {
+  gap: 5px;
+}
+.dual-grid .phone-head h2 {
+  font-size: 13.5px;
+}
+.dual-grid .phone-meta {
+  font-size: 11px;
+}
+.dual-grid .screen-stage {
+  min-height: 360px;
+}
+.dual-grid .screen-card {
+  padding: 7px;
+  gap: 6px;
+}
+.dual-grid .screen-bar {
+  font-size: 10.5px;
+  gap: 4px;
+}
+.dual-grid .tablist {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  mask: none;
+  animation: none;
+}
+.dual-grid .tablist button {
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+.dual-grid .panel {
+  padding: 8px;
+  gap: 7px;
+}
+.dual-grid table.reg-tbl {
+  font-size: 10px;
+}
+.dual-grid table.reg-tbl thead th,
+.dual-grid table.reg-tbl tbody td {
+  padding: 3px 2px;
+  white-space: normal;
+  word-break: break-word;
+}
+.dual-grid table.reg-tbl .btn.xs {
+  padding: 2px 4px;
+  font-size: 9.5px;
+}
+.dual-grid .reg-hist-wrap {
+  width: 100%;
+}
+.dual-grid table.reg-hist-tbl {
+  font-size: 10px;
+}
+.dual-grid table.reg-hist-tbl thead th,
+.dual-grid table.reg-hist-tbl tbody td {
+  padding: 2px 3px;
 }
 
 /* Native Modal Dialogs */
