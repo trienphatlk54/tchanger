@@ -1246,16 +1246,31 @@ table.rot-table th, table.rot-table td {
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
+.auto-reg-sms-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
 .auto-reg-sms-row {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
 }
 .auto-reg-sms-row input {
   flex: 1 1 260px;
   min-width: 180px;
+}
+.auto-reg-sms-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .auto-reg-results {
   max-block-size: 165px;

@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 2 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=32">
+  <link rel="stylesheet" href="/app.css?v=33">
 </head>
 <body>
   <header class="topbar">
@@ -49,11 +49,23 @@
         <button type="button" class="btn sm" id="autoRegLoopStartBtn">▶ Bắt đầu</button>
         <button type="button" class="btn sm danger" id="autoRegLoopStopBtn" disabled>■ Dừng</button>
       </div>
-      <div class="auto-reg-sms-row">
-        <label class="small mute nowrap" for="autoRegNganmiuKey">Key SMS Nganmiu:</label>
-        <input id="autoRegNganmiuKey" type="text" class="mono small" placeholder="Nhập API key SMS Nganmiu…" autocomplete="off" spellcheck="false">
-        <button type="button" class="btn sm ghost" id="autoRegNganmiuSaveBtn">Lưu key</button>
-        <span class="small mute" id="autoRegNganmiuHint"></span>
+      <div class="auto-reg-sms-grid">
+        <div class="auto-reg-sms-row">
+          <label class="small mute nowrap" for="autoRegNganmiuKey1">Key Nganmiu 1:</label>
+          <input id="autoRegNganmiuKey1" type="text" class="mono small" placeholder="Key SMS Nganmiu 1…" autocomplete="off" spellcheck="false">
+          <span class="pill" id="autoRegNganmiuBadge1">Dự phòng</span>
+        </div>
+        <div class="auto-reg-sms-row">
+          <label class="small mute nowrap" for="autoRegNganmiuKey2">Key Nganmiu 2:</label>
+          <input id="autoRegNganmiuKey2" type="text" class="mono small" placeholder="Key SMS Nganmiu 2…" autocomplete="off" spellcheck="false">
+          <span class="pill" id="autoRegNganmiuBadge2">Dự phòng</span>
+        </div>
+        <div class="auto-reg-sms-actions">
+          <span class="small mute" id="autoRegNganmiuHint">Tự đổi key khi lỗi hoặc quá 10 phiên thuê SIM</span>
+          <span class="sp"></span>
+          <button type="button" class="btn sm ghost" id="autoRegNganmiuSwitchBtn">⇄ Đổi key</button>
+          <button type="button" class="btn sm ghost" id="autoRegNganmiuSaveBtn">Lưu 2 key</button>
+        </div>
       </div>
       <div class="auto-reg-results scroller" id="autoRegLoopResults">
         <div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy.</div>
@@ -234,6 +246,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=44"></script>
+  <script src="/app.js?v=45"></script>
 </body>
 </html>

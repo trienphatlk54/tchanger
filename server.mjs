@@ -116,11 +116,26 @@ try {
           if (age < 10 * 60 * 1000) regStore.activeJob = raw.activeJob;
         }
         if (raw.settings && typeof raw.settings === 'object') {
+          const legacyKey = String(raw.settings.nganmiuKey || '').trim();
+          const rawKeys = Array.isArray(raw.settings.nganmiuKeys)
+            ? raw.settings.nganmiuKeys.map((k) => String(k || '').trim())
+            : [];
+          const nganmiuKeys = [
+            rawKeys[0] || legacyKey || '',
+            rawKeys[1] || '',
+          ];
+          const activeIdx = raw.settings.nganmiuActiveIdx === 1 && nganmiuKeys[1] ? 1 : 0;
           regStore.settings = {
             addressText: String(raw.settings.addressText || ''),
             vouchersBySlot: (raw.settings.vouchersBySlot && typeof raw.settings.vouchersBySlot === 'object')
               ? raw.settings.vouchersBySlot
               : {},
+            nganmiuKeys,
+            nganmiuActiveIdx: activeIdx,
+            nganmiuSessionCount: Math.max(0, Number(raw.settings.nganmiuSessionCount) || 0),
+            nganmiuKey: nganmiuKeys[activeIdx] || legacyKey || '',
+            vubelWebToken: String(raw.settings.vubelWebToken || '').trim(),
+            vubelApiKey: String(raw.settings.vubelApiKey || '').trim(),
           };
         }
       } else {
@@ -386,6 +401,9 @@ function watchPendingRegJob(jobId, slotKey) {
         if (!j.pending) {
           if (j.ok && j.data) {
             addRegHistoryItem(slotKey, j.data, j.sheet || null, jobId, { j, serverDate: up.serverDate });
+          } else if (regStore.activeJob?.jobId === jobId && regStore.activeJob?.provider === 'nganmiu') {
+            const errMsg = maskBrandText(j.message || j.msg || j.error || '');
+            await handleNganmiuRegFailure(errMsg);
           }
           clearActiveRegJob(jobId);
           break;
@@ -424,6 +442,13 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
     regStore.activeJob.logLine = startMsg;
   }
 
+  if (provider === 'nganmiu') {
+    const pre = await beforeNganmiuRegAttempt();
+    if (pre.switched && onStatus) {
+      onStatus('creating', `Đổi sang Key Nganmiu #${pre.activeIdx + 1} (${pre.reason})`);
+    }
+  }
+
   const payload = {
     provider,
     platform: platform === 'mobile' ? 'mobile' : 'web',
@@ -434,10 +459,9 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
   const up = await vubelFetch('/shopee/reg', 'POST', payload);
   const j = up.json || {};
   if (!up.ok || j.ok === false) {
-    return {
-      ok: false,
-      error: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
-    };
+    const err = maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`);
+    if (provider === 'nganmiu') await handleNganmiuRegFailure(err);
+    return { ok: false, error: err };
   }
   if (!j.pending && j.data) {
     const savedItem = addRegHistoryItem(slotKey, j.data, j.sheet || null, j.jobId || '', { j, serverDate: up.serverDate });
@@ -481,7 +505,9 @@ async function executeSingleRegAttempt({ slotKey, provider, platform = 'mobile',
       const savedItem = addRegHistoryItem(slotKey, sj.data, sj.sheet || null, j.jobId, { j: sj, serverDate: stUp.serverDate });
       return { ok: true, data: savedItem?.data || sj.data, sheet: sj.sheet || null, item: savedItem };
     }
-    return { ok: false, error: maskBrandText(sj.message || sj.msg || sj.error || 'Tạo account thất bại') };
+    const err = maskBrandText(sj.message || sj.msg || sj.error || 'Tạo account thất bại');
+    if (provider === 'nganmiu') await handleNganmiuRegFailure(err);
+    return { ok: false, error: err };
   }
   clearActiveRegJob(j.jobId);
   return { ok: false, error: 'Quá thời gian chờ phản hồi từ cổng OTP' };
@@ -1289,11 +1315,16 @@ async function pandaFetch(apiPath) {
   return { status: r.status, ok: r.ok, json, text, serverDate: r.headers.get('date') || '' };
 }
 
+function getVubelApiKey() {
+  return String(regStore.settings?.vubelApiKey || VUBEL_API_KEY || '').trim();
+}
+
 async function vubelFetch(apiPath, method = 'GET', bodyObj = null) {
-  if (!VUBEL_API_KEY) throw new Error('Chưa cấu hình VUBEL_API_KEY');
+  const apiKey = getVubelApiKey();
+  if (!apiKey) throw new Error('Chưa cấu hình VUBEL_API_KEY');
   const headers = {
     'Content-Type': 'application/json',
-    'x-api-key': VUBEL_API_KEY,
+    'x-api-key': apiKey,
   };
   const opts = {
     method,
@@ -1334,6 +1365,118 @@ async function vubelWebFetch(apiPath, method = 'GET', bodyObj = null, tokenOverr
   let json = null;
   try { json = JSON.parse(text); } catch {}
   return { status: r.status, ok: r.ok, json, text };
+}
+
+const NGANMIU_MAX_SESSIONS = 10;
+
+function ensureRegSettings() {
+  if (!regStore.settings || typeof regStore.settings !== 'object') {
+    regStore.settings = { addressText: '', vouchersBySlot: {} };
+  }
+  if (!Array.isArray(regStore.settings.nganmiuKeys)) {
+    const legacy = String(regStore.settings.nganmiuKey || '').trim();
+    regStore.settings.nganmiuKeys = [legacy, ''];
+  }
+  regStore.settings.nganmiuKeys = [
+    String(regStore.settings.nganmiuKeys[0] || '').trim(),
+    String(regStore.settings.nganmiuKeys[1] || '').trim(),
+  ];
+  let idx = regStore.settings.nganmiuActiveIdx === 1 ? 1 : 0;
+  if (!regStore.settings.nganmiuKeys[idx] && regStore.settings.nganmiuKeys[1 - idx]) {
+    idx = 1 - idx;
+  }
+  regStore.settings.nganmiuActiveIdx = idx;
+  regStore.settings.nganmiuSessionCount = Math.max(0, Number(regStore.settings.nganmiuSessionCount) || 0);
+  regStore.settings.nganmiuKey = regStore.settings.nganmiuKeys[idx] || '';
+  return regStore.settings;
+}
+
+function getNganmiuRotationState() {
+  const st = ensureRegSettings();
+  const keys = st.nganmiuKeys;
+  const activeIdx = st.nganmiuActiveIdx === 1 ? 1 : 0;
+  return {
+    nganmiuKey: keys[activeIdx] || '',
+    nganmiuKeys: keys,
+    nganmiuActiveIdx: activeIdx,
+    nganmiuSessionCount: st.nganmiuSessionCount || 0,
+    nganmiuMaxSessions: NGANMIU_MAX_SESSIONS,
+    hasVubelWebToken: Boolean(getVubelWebToken()),
+    vubelApiKey: getVubelApiKey(),
+  };
+}
+
+async function syncNganmiuKeyToVubel(key, tokenOverride = '') {
+  const cleanKey = String(key || '').trim();
+  const activeWebToken = String(tokenOverride || getVubelWebToken()).trim();
+  if (!cleanKey) return { synced: false, error: 'Key trống', needsWebToken: false };
+  if (!activeWebToken) {
+    return {
+      synced: false,
+      needsWebToken: true,
+      error: 'Chưa có VUBEL_WEB_TOKEN để đồng bộ lên dodanhvu.net',
+    };
+  }
+  try {
+    const up = await vubelWebFetch('/user/tokens', 'POST', { nganmiu: cleanKey }, activeWebToken);
+    if (!up.ok) {
+      return {
+        synced: false,
+        needsWebToken: up.status === 401 || up.status === 403,
+        status: up.status,
+        error: maskBrandText(up.json?.error || up.json?.message || `Lỗi cập nhật (${up.status})`),
+      };
+    }
+    return { synced: true, needsWebToken: false, error: '' };
+  } catch (e) {
+    return { synced: false, needsWebToken: false, error: e.message || 'Lỗi kết nối dodanhvu.net' };
+  }
+}
+
+function isNganmiuKeyError(errMsg) {
+  const s = String(errMsg || '').toLowerCase();
+  if (!s) return false;
+  return /nganmiu|xác thực|xac thuc|api\s*key|token|không hợp lệ|khong hop le|hết tiền|het tien|số dư|so du|vượt quá|vuot qua|10 phiên|10 phien|quá tải|qua tai|không thuê được|khong thue duoc|unauthorized|invalid/.test(s);
+}
+
+async function switchNganmiuKey(reason = '') {
+  const st = ensureRegSettings();
+  const curIdx = st.nganmiuActiveIdx === 1 ? 1 : 0;
+  const nextIdx = 1 - curIdx;
+  const nextKey = st.nganmiuKeys[nextIdx];
+  if (!nextKey) {
+    return { switched: false, activeIdx: curIdx, activeKey: st.nganmiuKeys[curIdx], reason: 'Không có key dự phòng' };
+  }
+  st.nganmiuActiveIdx = nextIdx;
+  st.nganmiuSessionCount = 0;
+  st.nganmiuKey = nextKey;
+  persistRegStore();
+  const syncRes = await syncNganmiuKeyToVubel(nextKey);
+  console.log(`[nganmiu] Switched key #${curIdx + 1} -> #${nextIdx + 1} (${reason}), synced=${syncRes.synced}`);
+  return {
+    switched: true,
+    activeIdx: nextIdx,
+    activeKey: nextKey,
+    synced: syncRes.synced,
+    syncError: syncRes.error || '',
+    reason,
+  };
+}
+
+async function beforeNganmiuRegAttempt() {
+  const st = ensureRegSettings();
+  let switchRes = { switched: false, activeIdx: st.nganmiuActiveIdx, activeKey: st.nganmiuKey, reason: '' };
+  if (st.nganmiuSessionCount >= NGANMIU_MAX_SESSIONS && st.nganmiuKeys[1 - st.nganmiuActiveIdx]) {
+    switchRes = await switchNganmiuKey(`Đạt giới hạn ${NGANMIU_MAX_SESSIONS} phiên thuê SIM`);
+  }
+  st.nganmiuSessionCount = (st.nganmiuSessionCount || 0) + 1;
+  persistRegStore();
+  return switchRes;
+}
+
+async function handleNganmiuRegFailure(errMsg) {
+  if (!isNganmiuKeyError(errMsg)) return { switched: false };
+  return await switchNganmiuKey(`Key lỗi: ${String(errMsg || '').slice(0, 80)}`);
 }
 
 const VUBEL_SMS_KEY_MAP = {
@@ -1764,21 +1907,30 @@ const server = http.createServer(async (req, res) => {
           smsConfigured.push(VUBEL_SMS_KEY_MAP[k] || k);
         }
       }
-      const nganmiuKey = String(smsObj.nganmiu || regStore.settings?.nganmiuKey || '').trim();
-      if (smsObj.nganmiu && typeof smsObj.nganmiu === 'string' && smsObj.nganmiu.trim()) {
-        if (!regStore.settings || typeof regStore.settings !== 'object') {
-          regStore.settings = { addressText: '', vouchersBySlot: {} };
+      const st = ensureRegSettings();
+      const upstreamNganmiu = typeof smsObj.nganmiu === 'string' ? smsObj.nganmiu.trim() : '';
+      if (upstreamNganmiu) {
+        if (!st.nganmiuKeys[0] && !st.nganmiuKeys[1]) {
+          st.nganmiuKeys[0] = upstreamNganmiu;
+          st.nganmiuActiveIdx = 0;
+          st.nganmiuKey = upstreamNganmiu;
+        } else {
+          const matchIdx = st.nganmiuKeys.findIndex((k) => k === upstreamNganmiu);
+          if (matchIdx >= 0) {
+            st.nganmiuActiveIdx = matchIdx;
+            st.nganmiuKey = upstreamNganmiu;
+          }
         }
-        regStore.settings.nganmiuKey = smsObj.nganmiu.trim();
       }
+      const rot = getNganmiuRotationState();
       return sendJson(res, 200, {
         ok: true,
         credits: Number(d.credits ?? 0),
         regToday: Number(d.stats?.regToday ?? 0),
         regMonth: Number(d.stats?.regMonth ?? 0),
         smsConfigured,
-        nganmiuKey,
-        hasVubelWebToken: Boolean(getVubelWebToken()),
+        ...rot,
+        upstreamNganmiuKey: upstreamNganmiu,
         backSo: d.settings?.backSo ?? true,
         hasProxy: Boolean(d.proxy && (d.proxy[d.proxy.activeType] || d.proxy.proxy || d.proxy.socks5)),
         proxyType: d.proxy?.activeType || '',
@@ -1958,13 +2110,19 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      if (provider === 'nganmiu') {
+        await beforeNganmiuRegAttempt();
+      }
+
       const up = await vubelFetch('/shopee/reg', 'POST', payload);
       const j = up.json || {};
       if (!up.ok || j.ok === false) {
+        const err = maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`);
+        if (provider === 'nganmiu') await handleNganmiuRegFailure(err);
         return sendJson(res, upstreamErrStatus(up.status), {
           ok: false,
           error: j.error || '',
-          msg: maskBrandText(j.message || j.msg || j.error || `Không khởi tạo được tạo account (${up.status})`),
+          msg: err,
         });
       }
       let savedItem = null;
@@ -2028,52 +2186,56 @@ const server = http.createServer(async (req, res) => {
       const raw = await readRequestBody(req);
       let body = {};
       try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
-      const nganmiuKey = String(body.nganmiuKey || '').trim();
+      const st = ensureRegSettings();
+
+      const hasArray = Array.isArray(body.nganmiuKeys);
+      const key1 = hasArray
+        ? String(body.nganmiuKeys[0] || '').trim()
+        : ('nganmiuKey1' in body ? String(body.nganmiuKey1 || '').trim() : String(body.nganmiuKey || st.nganmiuKeys[0] || '').trim());
+      const key2 = hasArray
+        ? String(body.nganmiuKeys[1] || '').trim()
+        : ('nganmiuKey2' in body ? String(body.nganmiuKey2 || '').trim() : String(st.nganmiuKeys[1] || '').trim());
       const vubelWebToken = String(body.vubelWebToken || '').trim();
-      if (!nganmiuKey) {
-        return sendJson(res, 400, { ok: false, msg: 'Vui lòng nhập Key SMS Nganmiu' });
+      const vubelApiKey = 'vubelApiKey' in body ? String(body.vubelApiKey || '').trim() : undefined;
+
+      if (!key1 && !key2) {
+        return sendJson(res, 400, { ok: false, msg: 'Vui lòng nhập ít nhất 1 Key SMS Nganmiu' });
       }
-      if (!regStore.settings || typeof regStore.settings !== 'object') {
-        regStore.settings = { addressText: '', vouchersBySlot: {} };
+      st.nganmiuKeys = [key1, key2];
+      if (body.activeIdx === 0 || body.activeIdx === 1) {
+        st.nganmiuActiveIdx = body.activeIdx;
+        st.nganmiuSessionCount = 0;
       }
-      regStore.settings.nganmiuKey = nganmiuKey;
-      if (vubelWebToken) {
-        regStore.settings.vubelWebToken = vubelWebToken;
+      if (!st.nganmiuKeys[st.nganmiuActiveIdx] && st.nganmiuKeys[1 - st.nganmiuActiveIdx]) {
+        st.nganmiuActiveIdx = 1 - st.nganmiuActiveIdx;
+        st.nganmiuSessionCount = 0;
       }
+      if (body.resetCount) st.nganmiuSessionCount = 0;
+      st.nganmiuKey = st.nganmiuKeys[st.nganmiuActiveIdx] || key1 || key2;
+      if (vubelWebToken) st.vubelWebToken = vubelWebToken;
+      if (vubelApiKey !== undefined) st.vubelApiKey = vubelApiKey;
       persistRegStore();
 
-      const activeWebToken = getVubelWebToken();
-      if (!activeWebToken) {
-        return sendJson(res, 200, {
-          ok: true,
-          synced: false,
-          needsWebToken: true,
-          nganmiuKey,
-          hasVubelWebToken: false,
-          msg: 'Đã lưu tạm Key SMS Nganmiu, cần VUBEL_WEB_TOKEN để đồng bộ lên dodanhvu.net',
-        });
-      }
-
-      const up = await vubelWebFetch('/user/tokens', 'POST', { nganmiu: nganmiuKey }, activeWebToken);
-      if (!up.ok) {
-        const errMsg = maskBrandText(up.json?.error || up.json?.message || `Lỗi cập nhật (${up.status})`);
-        return sendJson(res, up.status === 401 || up.status === 403 ? 401 : 400, {
+      const syncRes = await syncNganmiuKeyToVubel(st.nganmiuKey, vubelWebToken);
+      const rot = getNganmiuRotationState();
+      if (!syncRes.synced && syncRes.status) {
+        return sendJson(res, syncRes.status === 401 || syncRes.status === 403 ? 401 : 400, {
           ok: false,
           synced: false,
-          needsWebToken: up.status === 401 || up.status === 403,
-          nganmiuKey,
-          hasVubelWebToken: Boolean(activeWebToken),
-          msg: errMsg,
+          needsWebToken: Boolean(syncRes.needsWebToken),
+          ...rot,
+          msg: syncRes.error || 'Lỗi đồng bộ Key SMS Nganmiu',
         });
       }
 
       return sendJson(res, 200, {
         ok: true,
-        synced: true,
-        needsWebToken: false,
-        nganmiuKey,
-        hasVubelWebToken: true,
-        msg: 'Đã cập nhật Key SMS Nganmiu lên hệ thống',
+        synced: Boolean(syncRes.synced),
+        needsWebToken: Boolean(syncRes.needsWebToken),
+        ...rot,
+        msg: syncRes.synced
+          ? `Đã lưu 2 Key Nganmiu & đồng bộ Key #${rot.nganmiuActiveIdx + 1} lên hệ thống`
+          : 'Đã lưu 2 Key Nganmiu (cần VUBEL_WEB_TOKEN để đồng bộ lên dodanhvu.net)',
       });
     }
 
@@ -2085,8 +2247,7 @@ const server = http.createServer(async (req, res) => {
         activeJob: regStore.activeJob || null,
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
-        nganmiuKey: String(regStore.settings?.nganmiuKey || '').trim(),
-        hasVubelWebToken: Boolean(getVubelWebToken()),
+        ...getNganmiuRotationState(),
       });
     }
 
