@@ -51,6 +51,12 @@
       </div>
       <div class="auto-reg-sms-grid">
         <div class="auto-reg-sms-row">
+          <label class="small mute nowrap" for="autoRegVubelApiKey">Key Vubel:</label>
+          <input id="autoRegVubelApiKey" type="text" class="mono small" placeholder="vubel_xxx…" autocomplete="off" spellcheck="false">
+          <label class="small mute nowrap" for="autoRegVubelWebToken">Web Token:</label>
+          <input id="autoRegVubelWebToken" type="password" class="mono small" placeholder="vubel_token từ dodanhvu.net (tùy chọn)…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="auto-reg-sms-row">
           <label class="small mute nowrap" for="autoRegNganmiuKey1">Key Nganmiu 1:</label>
           <input id="autoRegNganmiuKey1" type="text" class="mono small" placeholder="Key SMS Nganmiu 1…" autocomplete="off" spellcheck="false">
           <span class="pill" id="autoRegNganmiuBadge1">Dự phòng</span>
@@ -246,6 +252,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=45"></script>
+  <script src="/app.js?v=46"></script>
 </body>
 </html>

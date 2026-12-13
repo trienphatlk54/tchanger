@@ -3984,11 +3984,21 @@ async function pollRegStatus(slot, jobId, immediateFirst = false) {
 let _autoRegLoopBound = false;
 function syncNganmiuKeyInput(info) {
   if (!info) return;
+  const vubelInp = $('autoRegVubelApiKey');
+  const webTokInp = $('autoRegVubelWebToken');
   const inp1 = $('autoRegNganmiuKey1');
   const inp2 = $('autoRegNganmiuKey2');
   const b1 = $('autoRegNganmiuBadge1');
   const b2 = $('autoRegNganmiuBadge2');
   const hint = $('autoRegNganmiuHint');
+  if (vubelInp && typeof info.vubelApiKey === 'string' && document.activeElement !== vubelInp && (info.vubelApiKey || !vubelInp.value)) {
+    vubelInp.value = info.vubelApiKey;
+  }
+  if (webTokInp && typeof info.hasVubelWebToken === 'boolean') {
+    webTokInp.placeholder = info.hasVubelWebToken
+      ? 'Đã có Vubel Web Token (để trống nếu giữ nguyên)…'
+      : 'vubel_token từ dodanhvu.net (để tự đổi key SMS)…';
+  }
   const keys = Array.isArray(info.nganmiuKeys) ? info.nganmiuKeys : [info.nganmiuKey || '', ''];
   if (inp1 && typeof keys[0] === 'string' && document.activeElement !== inp1 && (keys[0] || !inp1.value)) {
     inp1.value = keys[0];
@@ -4015,10 +4025,14 @@ function syncNganmiuKeyInput(info) {
 }
 
 async function saveNganmiuSmsKeys(opts = {}) {
+  const vubelInp = $('autoRegVubelApiKey');
+  const webTokInp = $('autoRegVubelWebToken');
   const inp1 = $('autoRegNganmiuKey1');
   const inp2 = $('autoRegNganmiuKey2');
   const saveBtn = $('autoRegNganmiuSaveBtn');
   const switchBtn = $('autoRegNganmiuSwitchBtn');
+  const vubelApiKey = String(vubelInp?.value || '').trim();
+  const vubelWebToken = String(webTokInp?.value || '').trim();
   const nganmiuKey1 = String(inp1?.value || '').trim();
   const nganmiuKey2 = String(inp2?.value || '').trim();
   if (!nganmiuKey1 && !nganmiuKey2) {
@@ -4029,25 +4043,27 @@ async function saveNganmiuSmsKeys(opts = {}) {
   if (saveBtn) saveBtn.disabled = true;
   if (switchBtn) switchBtn.disabled = true;
   try {
-    let j = await post('/api/reg-acc/sms-key', {
+    const payload = {
       nganmiuKey1,
       nganmiuKey2,
+      ...(vubelApiKey ? { vubelApiKey } : {}),
+      ...(vubelWebToken ? { vubelWebToken } : {}),
       ...opts,
-    });
-    if (j.needsWebToken) {
+    };
+    let j = await post('/api/reg-acc/sms-key', payload);
+    if (j.needsWebToken && !vubelWebToken) {
       const tok = window.prompt('Chưa có VUBEL_WEB_TOKEN để đồng bộ lên dodanhvu.net.\nDán vubel_token (hoặc để trống nếu chỉ lưu tạm):', '');
       if (tok && tok.trim()) {
         j = await post('/api/reg-acc/sms-key', {
-          nganmiuKey1,
-          nganmiuKey2,
+          ...payload,
           vubelWebToken: tok.trim(),
-          ...opts,
         });
       }
     }
+    if (webTokInp && vubelWebToken && j.synced) webTokInp.value = '';
     syncNganmiuKeyInput(j);
     toast(j.msg || 'Đã lưu Key SMS Nganmiu', !j.synced);
-    if (j.synced) loadRegAccount();
+    if (j.synced || vubelApiKey) loadRegAccount();
   } catch (e) {
     if (String(e.message || '').toLowerCase().includes('token') || String(e.message || '').includes('đăng nhập')) {
       const tok = window.prompt('Vubel Web Token hết hạn hoặc chưa hợp lệ.\nDán vubel_token mới từ dodanhvu.net để đồng bộ:', '');
@@ -4087,7 +4103,7 @@ function bindAutoRegLoopEvents() {
     const nextIdx = 1 - curActive;
     saveNganmiuSmsKeys({ activeIdx: nextIdx, resetCount: true });
   });
-  for (const id of ['autoRegNganmiuKey1', 'autoRegNganmiuKey2']) {
+  for (const id of ['autoRegVubelApiKey', 'autoRegVubelWebToken', 'autoRegNganmiuKey1', 'autoRegNganmiuKey2']) {
     $(id)?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();

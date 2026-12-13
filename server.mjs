@@ -1469,7 +1469,8 @@ async function syncNganmiuKeyToVubel(key, tokenOverride = '') {
 function isNganmiuKeyError(errMsg) {
   const s = String(errMsg || '').toLowerCase();
   if (!s) return false;
-  return /nganmiu|xác thực|xac thuc|api\s*key|token|không hợp lệ|khong hop le|hết tiền|het tien|số dư|so du|vượt quá|vuot qua|10 phiên|10 phien|quá tải|qua tai|không thuê được|khong thue duoc|unauthorized|invalid/.test(s);
+  if (/cần đăng nhập hoặc gửi api key|chưa cấu hình vubel_api_key/.test(s)) return false;
+  return /nganmiu|xác thực dịch vụ sms|xác thực|xac thuc|không hợp lệ|khong hop le|hết tiền|het tien|số dư|so du|vượt quá|vuot qua|10 phiên|10 phien|quá tải|qua tai|không thuê được|khong thue duoc/.test(s);
 }
 
 async function switchNganmiuKey(reason = '') {
@@ -2246,8 +2247,20 @@ const server = http.createServer(async (req, res) => {
       if (body.resetCount) st.nganmiuSessionCount = 0;
       st.nganmiuKey = st.nganmiuKeys[st.nganmiuActiveIdx] || key1 || key2;
       if (vubelWebToken) st.vubelWebToken = vubelWebToken;
-      if (vubelApiKey !== undefined) st.vubelApiKey = vubelApiKey;
+      if (vubelApiKey !== undefined && vubelApiKey) st.vubelApiKey = vubelApiKey;
       persistRegStore();
+
+      if (vubelApiKey) {
+        const chk = await vubelFetch('/account', 'GET');
+        if (!chk.ok || !chk.json?.ok) {
+          return sendJson(res, 400, {
+            ok: false,
+            synced: false,
+            ...getNganmiuRotationState(),
+            msg: maskBrandText(chk.json?.message || chk.json?.error || `Key Vubel không hợp lệ (${chk.status})`),
+          });
+        }
+      }
 
       const syncRes = await syncNganmiuKeyToVubel(st.nganmiuKey, vubelWebToken);
       const rot = getNganmiuRotationState();
