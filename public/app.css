@@ -300,7 +300,7 @@ body {
   align-items: start;
 }
 
-.mobile-only-keys {
+.keys.mobile-only-keys {
   display: none;
 }
 
@@ -355,7 +355,7 @@ body {
 @media (max-width: 768px) {
   .phone-body { grid-template-columns: 1fr; }
   .phone-side-send { display: none; }
-  .mobile-only-keys { display: grid; }
+  .keys.mobile-only-keys { display: grid; }
 }
 
 /* Screen stage (pure screen, no black outer frame) */
@@ -420,7 +420,7 @@ canvas.phone-canvas {
   width: auto;
   max-width: 100%;
   height: auto;
-  max-height: calc(var(--phone-col-w, 290px) * 2.18);
+  max-height: calc(var(--phone-col-w, 240px) * 2.15);
   border-radius: 8px;
   cursor: crosshair;
   touch-action: none;

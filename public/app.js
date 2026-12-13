@@ -3111,10 +3111,10 @@ function selectNextUnusedRegAccount(slot) {
 
 let _globalPhoneSizeBound = false;
 function initGlobalPhoneSizeControls() {
-  const DEF_W = 290;
-  const MIN_W = 150;
-  const MAX_W = 520;
-  const STEP = 30;
+  const DEF_W = 240;
+  const MIN_W = 120;
+  const MAX_W = 460;
+  const STEP = 35;
   const applyAll = (rawW, persist = true) => {
     const w = Math.min(MAX_W, Math.max(MIN_W, Math.round(Number(rawW) || DEF_W)));
     appState.globalPhoneW = w;
