@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 3 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=34">
+  <link rel="stylesheet" href="/app.css?v=35">
 </head>
 <body>
   <header class="topbar">
@@ -20,7 +20,7 @@
     </div>
     <nav class="quick-nav" id="quickNav" aria-label="Đi tới máy nhanh"></nav>
     <span class="pill active-focus" id="focusPill">Nhận phím: —</span>
-    <button type="button" class="btn sm soft" id="reconnectAllBtn" onclick="reconnectAll()" title="Nối lại 2 máy" aria-label="Nối lại 2 máy">↻ <span class="reconnect-txt">Nối lại 2 máy</span></button>
+    <button type="button" class="btn sm soft" id="reconnectAllBtn" onclick="reconnectAll()" title="Nối lại tất cả máy" aria-label="Nối lại tất cả máy">↻ <span class="reconnect-txt">Nối lại tất cả</span></button>
     <a href="/settings" target="_blank" rel="noopener noreferrer" class="btn sm soft nowrap" id="settingsNavBtn" title="Cài đặt địa chỉ" aria-label="Setting" style="text-decoration:none">⚙ Setting</a>
     <span class="sp"></span>
     <span class="pill" id="userPill" hidden></span>
@@ -252,6 +252,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=49"></script>
+  <script src="/app.js?v=50"></script>
 </body>
 </html>

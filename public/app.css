@@ -314,6 +314,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  min-width: 0;
 }
 
 .phone-card.is-focused .screen-card {
@@ -1314,58 +1315,66 @@ table.rot-table th, table.rot-table td {
 /* Compact 3-column balancing so text, tables & buttons stay visible */
 @media (min-width: 1380px) {
   .dual-grid .phone-card {
-    padding: 9px;
-    gap: 8px;
+    padding: 8px;
+    gap: 7px;
+    min-width: 0;
+    overflow: hidden;
   }
   .dual-grid .phone-head {
     gap: 5px;
   }
   .dual-grid .phone-head h2 {
-    font-size: 13.5px;
+    font-size: 13px;
   }
   .dual-grid .phone-meta {
-    font-size: 11px;
+    font-size: 10.5px;
   }
   .dual-grid .phone-body {
-    grid-template-columns: minmax(140px, var(--phone-col-w, 196px)) minmax(0, 1fr);
+    grid-template-columns: minmax(136px, var(--phone-col-w, 172px)) minmax(0, 1fr);
     gap: 8px;
   }
   .dual-grid .screen-stage {
-    min-height: 315px;
+    min-height: 275px;
   }
   .dual-grid .screen-card {
     padding: 6px;
     gap: 5px;
   }
   .dual-grid .screen-bar {
-    font-size: 10.5px;
+    font-size: 10px;
     gap: 4px;
   }
   .dual-grid .keys {
-    gap: 4px;
+    gap: 3px;
   }
   .dual-grid .keys button {
-    padding: 5px 2px;
-    font-size: 10.5px;
-  }
-  .dual-grid .phone-size-bar button {
-    padding: 4px 6px;
+    padding: 4px 2px;
     font-size: 10px;
   }
+  .dual-grid .phone-size-bar button {
+    padding: 4px 5px;
+    font-size: 10px;
+  }
+  .dual-grid .tablist {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    mask: none;
+    animation: none;
+  }
   .dual-grid .tablist button {
-    padding: 6px 6px;
-    font-size: 11px;
+    padding: 5px 6px;
+    font-size: 10.5px;
   }
   .dual-grid .panel {
-    padding: 8px;
-    gap: 7px;
+    padding: 7px;
+    gap: 6px;
   }
   .dual-grid .btn.sm {
     padding: 4px 6px;
-    font-size: 11px;
+    font-size: 10.5px;
   }
   .dual-grid .q-box {
-    padding: 7px 8px;
+    padding: 6px 7px;
     gap: 5px;
   }
   .dual-grid .q-row1 > .btn.sm {
@@ -1373,15 +1382,15 @@ table.rot-table th, table.rot-table td {
     font-size: 10.5px;
   }
   .dual-grid .q-row1 > .input-group {
-    flex: 1 1 110px;
-    min-width: 105px;
+    flex: 1 1 100%;
+    min-width: 0;
   }
   .dual-grid .q-gen-row {
     flex-wrap: wrap;
     gap: 4px;
   }
   .dual-grid .q-gen-row > .q-voucher-grp {
-    flex: 1 1 150px;
+    flex: 1 1 100%;
   }
   .dual-grid .q-gen-row > .btn.sm {
     padding: 3px 6px;
@@ -1403,14 +1412,23 @@ table.rot-table th, table.rot-table td {
     height: 26px;
   }
   .dual-grid table.reg-tbl {
-    font-size: 10px;
+    font-size: 9.5px;
   }
   .dual-grid table.reg-tbl thead th,
   .dual-grid table.reg-tbl tbody td {
     padding: 3px 2px;
+    white-space: normal;
+    word-break: break-word;
+  }
+  .dual-grid table.reg-tbl .btn.xs {
+    padding: 2px 3px;
+    font-size: 9.5px;
+  }
+  .dual-grid .reg-hist-wrap {
+    width: 100%;
   }
   .dual-grid table.reg-hist-tbl {
-    font-size: 10px;
+    font-size: 9.5px;
   }
   .dual-grid table.reg-hist-tbl thead th,
   .dual-grid table.reg-hist-tbl tbody td {

@@ -749,7 +749,7 @@ class PhoneSlot {
   }
 
   initPhoneSizeControls() {
-    const getDefW = () => (window.innerWidth >= 1380 && appState.slots.size >= 3 ? 196 : 256);
+    const getDefW = () => (window.innerWidth >= 1380 && appState.slots.size >= 3 ? 172 : 256);
     const DEF_W = getDefW();
     const MIN_W = 148;
     const MAX_W = 480;
