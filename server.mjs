@@ -1556,13 +1556,11 @@ function extractSheetId(urlOrId) {
 
 async function ensureVubelSheetLinked(force = false) {
   if (!getVubelApiKey() || !VUBEL_SHEET_URL) return null;
-  const targetId = extractSheetId(VUBEL_SHEET_URL);
   try {
     if (!force) {
       const info = await vubelFetch('/account', 'GET');
       const curId = info.json?.data?.sheet?.sheetId || '';
-      const curTab = info.json?.data?.sheet?.sheetTab || '';
-      if (info.ok && curId === targetId && (!VUBEL_SHEET_TAB || curTab === VUBEL_SHEET_TAB)) {
+      if (info.ok && info.json?.data?.sheet?.connected && curId) {
         return info.json.data.sheet;
       }
     }
@@ -2235,21 +2233,9 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
 
-      let sheetId = extractSheetId(body.sheetUrl || '');
-      let sheetTab = String(body.sheetTab || '').trim();
-      if (!sheetId) {
-        try {
-          const acc = await vubelFetch('/account', 'GET');
-          if (acc.ok && acc.json?.data?.sheet?.sheetId) {
-            sheetId = acc.json.data.sheet.sheetId;
-            sheetTab = sheetTab || acc.json.data.sheet.sheetTab || 'pee_accounts';
-          }
-        } catch {}
-      }
-      if (!sheetId) {
-        sheetId = extractSheetId(VUBEL_SHEET_URL);
-        sheetTab = sheetTab || VUBEL_SHEET_TAB || 'pee_accounts';
-      }
+      let { sheetId, sheetTab } = await resolveTargetGoogleSheet();
+      if (body.sheetUrl) sheetId = extractSheetId(body.sheetUrl) || sheetId;
+      if (body.sheetTab && String(body.sheetTab).trim()) sheetTab = String(body.sheetTab).trim();
       if (!sheetId) return sendJson(res, 400, { ok: false, msg: 'Chưa có Google Sheet để đồng bộ' });
 
       let rows = [];
@@ -2273,7 +2259,7 @@ const server = http.createServer(async (req, res) => {
         if (!r.ok || csv.trim().startsWith('<!')) {
           return sendJson(res, 400, {
             ok: false,
-            msg: `Không đọc được Google Sheet (${sheetTab}). Hãy bật chia sẻ "Bất kỳ ai có đường liên kết đều có thể xem" trên Sheet.`,
+            msg: `Không đọc được Sheet ${sheetId} (${sheetTab}). Hãy bật chia sẻ "Bất kỳ ai có đường liên kết đều có thể xem".`,
           });
         }
         // Parse CSV rows cleanly (handles quoted fields with commas/newlines)
