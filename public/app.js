@@ -4295,11 +4295,26 @@ function renderAutoRegLoop() {
   }
 }
 
+function hasNewServerHistoryItem(historyBySlot) {
+  if (!historyBySlot || typeof historyBySlot !== 'object') return false;
+  for (const s of appState.slots.values()) {
+    const srvList = Array.isArray(historyBySlot[s.key]) ? historyBySlot[s.key] : [];
+    const localIds = new Set((s.regHistory || []).map((x) => x.id));
+    if (srvList.some((x) => x && x.id && !localIds.has(x.id))) return true;
+  }
+  return false;
+}
+
 function applyAutoLoopPayload(j) {
   if (!j || !j.autoLoop) return;
   syncNganmiuKeyInput(j);
   const prevLen = appState.autoRegLoop?.logs?.length || 0;
+  const prevOk = appState.autoRegLoop?.okCount || 0;
+  const prevTopTs = appState.autoRegLoop?.logs?.[0]?.ts || 0;
   appState.autoRegLoop = j.autoLoop;
+  const newLen = j.autoLoop.logs?.length || 0;
+  const newOk = j.autoLoop.okCount || 0;
+  const newTopTs = j.autoLoop.logs?.[0]?.ts || 0;
   if (j.autoLoop.running && j.autoLoop.currentSlotKey) {
     const curSlot = appState.slots.get(j.autoLoop.currentSlotKey);
     const platSel = curSlot?.el('regPlatform');
@@ -4320,8 +4335,10 @@ function applyAutoLoopPayload(j) {
     appState.regActive = null;
     syncRegControls();
   }
-  if (j.historyBySlot && (j.autoLoop.logs?.length !== prevLen || !j.autoLoop.running)) {
+  const hasNewHist = hasNewServerHistoryItem(j.historyBySlot);
+  if (j.historyBySlot && (hasNewHist || newOk !== prevOk || newTopTs !== prevTopTs || newLen !== prevLen || !j.autoLoop.running)) {
     applyServerRegHistoryPayload({ historyBySlot: j.historyBySlot, selectedBySlot: j.selectedBySlot });
+    if (hasNewHist || newOk > prevOk) loadRegAccount();
   }
   renderAutoRegLoop();
 }
