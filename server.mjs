@@ -1707,7 +1707,7 @@ async function syncSpcStToGoogleSheet(opts = {}) {
       const headers = Array.isArray(values[0]) ? [...values[0]] : [];
       let colIdx = headers.findIndex((h) => String(h || '').trim().toUpperCase() === 'SPC_ST');
       if (colIdx === -1) {
-        colIdx = Math.max(4, headers.length);
+        colIdx = Math.max(5, headers.length);
         const colLetter = colIndexToA1(colIdx);
         await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}1`)}?valueInputOption=RAW`, {
           method: 'PUT',
@@ -1767,12 +1767,116 @@ async function syncSpcStToGoogleSheet(opts = {}) {
       return { saved: false, reason: 'sheets_api_error', msg: e.message };
     }
   }
-
   return {
     saved: false,
     reason: 'missing_credentials',
     msg: 'Chưa cấu hình GOOGLE_SHEET_WEBHOOK_URL (Apps Script) hoặc GOOGLE_SERVICE_ACCOUNT_JSON để ghi cột SPC_ST vào Google Sheet',
   };
+}
+
+async function resolveTargetGoogleSheet() {
+  let sheetId = '';
+  let sheetTab = '';
+  try {
+    const acc = await vubelFetch('/account', 'GET');
+    if (acc.ok && acc.json?.data?.sheet?.sheetId) {
+      sheetId = String(acc.json.data.sheet.sheetId).trim();
+      sheetTab = String(acc.json.data.sheet.sheetTab || 'Trang tính1').trim();
+    }
+  } catch {}
+  if (!sheetId) {
+    sheetId = extractSheetId(VUBEL_SHEET_URL);
+    sheetTab = VUBEL_SHEET_TAB || 'Trang tính1';
+  }
+  return { sheetId, sheetTab };
+}
+
+async function syncDoneToGoogleSheet(item = {}) {
+  const d = item?.data || item || {};
+  const username = String(d.username || '').trim();
+  const phone = String(d.phone || '').trim();
+  const password = String(d.password || '').trim();
+  const accountLine = String(d.accountLine || '').trim();
+  if (!username && !phone && !accountLine) return { saved: false, reason: 'empty_account' };
+
+  const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
+  if (!sheetId) return { saved: false, reason: 'no_sheet' };
+
+  if (GOOGLE_SHEET_WEBHOOK_URL) {
+    try {
+      const r = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'mark_done',
+          sheetId,
+          sheetTab,
+          columnIndex: 4,
+          columnLetter: 'E',
+          value: 'DONE',
+          phone,
+          username,
+          password,
+          accountLine,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false) {
+        return { saved: false, reason: 'webhook_error', msg: j.msg || j.error || `Webhook HTTP ${r.status}` };
+      }
+      return { saved: true, via: 'webhook', column: 'E', row: j.row || null };
+    } catch (e) {
+      return { saved: false, reason: 'webhook_error', msg: e.message };
+    }
+  }
+
+  const sa = loadGoogleServiceAccount();
+  if (sa) {
+    try {
+      const token = await getGoogleSheetsToken(sa);
+      const apiRoot = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
+      const readRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!A:Z`)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      const readJson = await readRes.json().catch(() => ({}));
+      if (!readRes.ok) {
+        return { saved: false, reason: 'sheets_api_error', msg: readJson.error?.message || `Sheets API HTTP ${readRes.status}` };
+      }
+      const values = Array.isArray(readJson.values) ? readJson.values : [];
+      let matchRowNum = -1;
+      for (let i = 1; i < values.length; i++) {
+        const colA = String(values[i]?.[0] || '');
+        if (
+          (accountLine && colA === accountLine) ||
+          (username && colA.includes(`|${username}|`)) ||
+          (phone && colA.includes(`|${phone}|`)) ||
+          (phone && colA.startsWith(`${phone}|`))
+        ) {
+          matchRowNum = i + 1;
+          break;
+        }
+      }
+      if (matchRowNum <= 0) {
+        return { saved: false, reason: 'row_not_found' };
+      }
+      const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!E${matchRowNum}`)}?valueInputOption=RAW`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: [['DONE']] }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!putRes.ok) {
+        const pj = await putRes.json().catch(() => ({}));
+        return { saved: false, reason: 'sheets_api_error', msg: pj.error?.message || `Sheets PUT HTTP ${putRes.status}` };
+      }
+      return { saved: true, via: 'sheets_api', column: 'E', row: matchRowNum };
+    } catch (e) {
+      return { saved: false, reason: 'sheets_api_error', msg: e.message };
+    }
+  }
+  return { saved: false, reason: 'not_configured' };
 }
 
 function normalizeRotProxy(item) {
@@ -2109,6 +2213,7 @@ const server = http.createServer(async (req, res) => {
       const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
       const found = list.find((x) => x.id === id);
       if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
+      const wasDone = Boolean(found.sentUser && found.sentPass);
       if (field === 'username') found.sentUser = true;
       if (field === 'password') found.sentPass = true;
       if (found.sentUser && found.sentPass && !found.doneAt) {
@@ -2118,7 +2223,11 @@ const server = http.createServer(async (req, res) => {
       if (devInfo) found.deviceInfo = devInfo;
       found.updatedAt = Date.now();
       persistRegStore();
-      return sendJson(res, 200, { ok: true, item: found });
+      let sheetDone = null;
+      if (!wasDone && found.sentUser && found.sentPass) {
+        sheetDone = await syncDoneToGoogleSheet(found).catch(() => null);
+      }
+      return sendJson(res, 200, { ok: true, item: found, sheetDone });
     }
 
     if (p === '/api/reg-acc/import-sheet' && req.method === 'POST') {
@@ -2197,17 +2306,18 @@ const server = http.createServer(async (req, res) => {
         rows = parsed;
       }
 
-      const existingUsers = new Set();
+      const existingByUser = new Map();
       for (const list of Object.values(regStore.historyBySlot || {})) {
         if (!Array.isArray(list)) continue;
         for (const it of list) {
           const u = String(it?.data?.username || '').trim().toLowerCase();
-          if (u) existingUsers.add(u);
+          if (u && !existingByUser.has(u)) existingByUser.set(u, it);
         }
       }
       const slotKeys = Array.from(nodes.keys());
       if (!slotKeys.length) slotKeys.push('n1');
       let imported = 0;
+      let updatedDone = 0;
       let rr = 0;
       for (let i = 1; i < rows.length; i++) {
         const cols = rows[i] || [];
@@ -2217,14 +2327,27 @@ const server = http.createServer(async (req, res) => {
         const username = String(parts[1] || '').trim();
         const phone = String(parts[2] || '').trim();
         const password = String(parts[3] || '').trim();
-        if (!username || existingUsers.has(username.toLowerCase())) continue;
+        if (!username) continue;
+        const colE = String(cols[4] || '').trim().toUpperCase();
+        const isSheetDone = colE === 'DONE';
+        const uKey = username.toLowerCase();
+        const existing = existingByUser.get(uKey);
+        if (existing) {
+          if (isSheetDone && !(existing.sentUser && existing.sentPass)) {
+            existing.sentUser = true;
+            existing.sentPass = true;
+            existing.doneAt = existing.doneAt || Date.now();
+            existing.updatedAt = Date.now();
+            updatedDone++;
+          }
+          continue;
+        }
         const spcCol = String(cols[1] || '').trim();
         const spcSt = spcCol && spcCol !== 'N/A' ? spcCol : '';
         const timeCreated = String(cols[2] || parts[parts.length - 1] || '').trim();
         const sk = slotKeys[rr % slotKeys.length];
         rr++;
-        existingUsers.add(username.toLowerCase());
-        addRegHistoryItem(sk, {
+        const added = addRegHistoryItem(sk, {
           username,
           password,
           phone,
@@ -2232,16 +2355,30 @@ const server = http.createServer(async (req, res) => {
           spc_st: spcSt,
           timeCreated,
         }, { saved: true }, '', {});
+        if (added) {
+          existingByUser.set(uKey, added);
+          if (isSheetDone) {
+            added.sentUser = true;
+            added.sentPass = true;
+            added.doneAt = added.doneAt || Date.now();
+          }
+        }
         imported++;
       }
       persistRegStore();
+      const partsMsg = [];
+      if (imported) partsMsg.push(`khôi phục ${imported} acc`);
+      if (updatedDone) partsMsg.push(`cập nhật ${updatedDone} acc DONE`);
       return sendJson(res, 200, {
         ok: true,
         imported,
+        updatedDone,
         totalRows: Math.max(0, rows.length - 1),
         historyBySlot: regStore.historyBySlot,
         selectedBySlot: regStore.selectedBySlot,
-        msg: imported ? `Đã khôi phục ${imported} tài khoản từ Sheet (${sheetTab})` : `Không có tài khoản mới để khôi phục từ Sheet (${sheetTab})`,
+        msg: partsMsg.length
+          ? `Đã ${partsMsg.join(', ')} từ Sheet (${sheetTab})`
+          : `Không có tài khoản mới hoặc DONE mới từ Sheet (${sheetTab})`,
       });
     }
 
