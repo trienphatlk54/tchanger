@@ -60,8 +60,8 @@ const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
 const VUBEL_WEB_TOKEN = (process.env.VUBEL_WEB_TOKEN || '').trim();
 const NGANMIU_KEY_1 = (process.env.NGANMIU_KEY_1 || '').trim();
 const NGANMIU_KEY_2 = (process.env.NGANMIU_KEY_2 || '').trim();
-const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1ivIv_PwOkEIxljvJ2qTSuUVnWf7_XNXV2mChmJWNhUU/edit?gid=0#gid=0').trim();
-const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
+const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1Fy38rFrx6T-9h_a7Jbz2P6Na63PJrKKuzSorWmL6KiY/edit?gid=0#gid=0').trim();
+const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'pee_accounts').trim();
 const GOOGLE_SHEET_WEBHOOK_URL = (process.env.GOOGLE_SHEET_WEBHOOK_URL || '').trim();
 const GOOGLE_SERVICE_ACCOUNT_JSON = (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
 const GOOGLE_SERVICE_ACCOUNT_FILE = (process.env.GOOGLE_SERVICE_ACCOUNT_FILE || '').trim();
@@ -1568,7 +1568,7 @@ async function ensureVubelSheetLinked(force = false) {
     }
     const res = await vubelFetch('/account/sheet', 'POST', {
       sheetUrl: VUBEL_SHEET_URL,
-      sheetTab: VUBEL_SHEET_TAB || 'Trang tính1',
+      sheetTab: VUBEL_SHEET_TAB || 'pee_accounts',
     });
     if (res.ok && res.json?.ok) {
       console.log(`[vubel] Linked Google Sheet -> ${res.json.sheet?.sheetId} (${res.json.sheet?.sheetTab})`);
@@ -1653,8 +1653,7 @@ function colIndexToA1(idx) {
 async function syncSpcStToGoogleSheet(opts = {}) {
   const spcSt = String(opts.spc_st || '').trim();
   if (!spcSt) return { saved: false, reason: 'empty_spc_st' };
-  const sheetId = extractSheetId(VUBEL_SHEET_URL);
-  const sheetTab = VUBEL_SHEET_TAB || 'Trang tính1';
+  const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
   const phone = String(opts.phone || '').trim();
   const username = String(opts.username || '').trim();
   const password = String(opts.password || '').trim();
@@ -1781,12 +1780,12 @@ async function resolveTargetGoogleSheet() {
     const acc = await vubelFetch('/account', 'GET');
     if (acc.ok && acc.json?.data?.sheet?.sheetId) {
       sheetId = String(acc.json.data.sheet.sheetId).trim();
-      sheetTab = String(acc.json.data.sheet.sheetTab || 'Trang tính1').trim();
+      sheetTab = String(acc.json.data.sheet.sheetTab || 'pee_accounts').trim();
     }
   } catch {}
   if (!sheetId) {
     sheetId = extractSheetId(VUBEL_SHEET_URL);
-    sheetTab = VUBEL_SHEET_TAB || 'Trang tính1';
+    sheetTab = VUBEL_SHEET_TAB || 'pee_accounts';
   }
   return { sheetId, sheetTab };
 }
@@ -2243,13 +2242,13 @@ const server = http.createServer(async (req, res) => {
           const acc = await vubelFetch('/account', 'GET');
           if (acc.ok && acc.json?.data?.sheet?.sheetId) {
             sheetId = acc.json.data.sheet.sheetId;
-            sheetTab = sheetTab || acc.json.data.sheet.sheetTab || 'Trang tính1';
+            sheetTab = sheetTab || acc.json.data.sheet.sheetTab || 'pee_accounts';
           }
         } catch {}
       }
       if (!sheetId) {
         sheetId = extractSheetId(VUBEL_SHEET_URL);
-        sheetTab = sheetTab || VUBEL_SHEET_TAB || 'Trang tính1';
+        sheetTab = sheetTab || VUBEL_SHEET_TAB || 'pee_accounts';
       }
       if (!sheetId) return sendJson(res, 400, { ok: false, msg: 'Chưa có Google Sheet để đồng bộ' });
 
@@ -2391,7 +2390,7 @@ const server = http.createServer(async (req, res) => {
         ? { disconnect: true }
         : {
             sheetUrl: String(body.sheetUrl || VUBEL_SHEET_URL || '').trim(),
-            sheetTab: String(body.sheetTab || VUBEL_SHEET_TAB || 'Trang tính1').trim(),
+            sheetTab: String(body.sheetTab || VUBEL_SHEET_TAB || 'pee_accounts').trim(),
           };
       const up = await vubelFetch('/account/sheet', 'POST', payload);
       const j = up.json || {};
