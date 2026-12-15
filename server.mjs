@@ -2121,6 +2121,130 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, item: found });
     }
 
+    if (p === '/api/reg-acc/import-sheet' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+
+      let sheetId = extractSheetId(body.sheetUrl || '');
+      let sheetTab = String(body.sheetTab || '').trim();
+      if (!sheetId) {
+        try {
+          const acc = await vubelFetch('/account', 'GET');
+          if (acc.ok && acc.json?.data?.sheet?.sheetId) {
+            sheetId = acc.json.data.sheet.sheetId;
+            sheetTab = sheetTab || acc.json.data.sheet.sheetTab || 'Trang tính1';
+          }
+        } catch {}
+      }
+      if (!sheetId) {
+        sheetId = extractSheetId(VUBEL_SHEET_URL);
+        sheetTab = sheetTab || VUBEL_SHEET_TAB || 'Trang tính1';
+      }
+      if (!sheetId) return sendJson(res, 400, { ok: false, msg: 'Chưa có Google Sheet để đồng bộ' });
+
+      let rows = [];
+      const sa = loadGoogleServiceAccount();
+      if (sa) {
+        try {
+          const token = await getGoogleSheetsToken(sa);
+          const apiRoot = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
+          const r = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!A:Z`)}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(15000),
+          });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && Array.isArray(j.values)) rows = j.values;
+        } catch {}
+      }
+      if (!rows.length) {
+        const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}`;
+        const r = await fetch(csvUrl, { signal: AbortSignal.timeout(15000) });
+        const csv = await r.text();
+        if (!r.ok || csv.trim().startsWith('<!')) {
+          return sendJson(res, 400, {
+            ok: false,
+            msg: `Không đọc được Google Sheet (${sheetTab}). Hãy bật chia sẻ "Bất kỳ ai có đường liên kết đều có thể xem" trên Sheet.`,
+          });
+        }
+        // Parse CSV rows cleanly (handles quoted fields with commas/newlines)
+        const parsed = [];
+        let curRow = [], curVal = '', inQuotes = false;
+        for (let i = 0; i < csv.length; i++) {
+          const ch = csv[i];
+          if (inQuotes) {
+            if (ch === '"' && csv[i + 1] === '"') { curVal += '"'; i++; }
+            else if (ch === '"') inQuotes = false;
+            else curVal += ch;
+          } else if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            curRow.push(curVal); curVal = '';
+          } else if (ch === '\r' || ch === '\n') {
+            if (ch === '\r' && csv[i + 1] === '\n') i++;
+            curRow.push(curVal); curVal = '';
+            if (curRow.some((c) => c !== '')) parsed.push(curRow);
+            curRow = [];
+          } else {
+            curVal += ch;
+          }
+        }
+        if (curVal !== '' || curRow.length) {
+          curRow.push(curVal);
+          if (curRow.some((c) => c !== '')) parsed.push(curRow);
+        }
+        rows = parsed;
+      }
+
+      const existingUsers = new Set();
+      for (const list of Object.values(regStore.historyBySlot || {})) {
+        if (!Array.isArray(list)) continue;
+        for (const it of list) {
+          const u = String(it?.data?.username || '').trim().toLowerCase();
+          if (u) existingUsers.add(u);
+        }
+      }
+      const slotKeys = Array.from(nodes.keys());
+      if (!slotKeys.length) slotKeys.push('n1');
+      let imported = 0;
+      let rr = 0;
+      for (let i = 1; i < rows.length; i++) {
+        const cols = rows[i] || [];
+        const rawInfo = String(cols[0] || '').trim();
+        if (!rawInfo || !rawInfo.includes('|')) continue;
+        const parts = rawInfo.split('|');
+        const username = String(parts[1] || '').trim();
+        const phone = String(parts[2] || '').trim();
+        const password = String(parts[3] || '').trim();
+        if (!username || existingUsers.has(username.toLowerCase())) continue;
+        const spcCol = String(cols[1] || '').trim();
+        const spcSt = spcCol && spcCol !== 'N/A' ? spcCol : '';
+        const timeCreated = String(cols[2] || parts[parts.length - 1] || '').trim();
+        const sk = slotKeys[rr % slotKeys.length];
+        rr++;
+        existingUsers.add(username.toLowerCase());
+        addRegHistoryItem(sk, {
+          username,
+          password,
+          phone,
+          accountLine: rawInfo,
+          spc_st: spcSt,
+          timeCreated,
+        }, { saved: true }, '', {});
+        imported++;
+      }
+      persistRegStore();
+      return sendJson(res, 200, {
+        ok: true,
+        imported,
+        totalRows: Math.max(0, rows.length - 1),
+        historyBySlot: regStore.historyBySlot,
+        selectedBySlot: regStore.selectedBySlot,
+        msg: imported ? `Đã khôi phục ${imported} tài khoản từ Sheet (${sheetTab})` : `Không có tài khoản mới để khôi phục từ Sheet (${sheetTab})`,
+      });
+    }
+
     if (p === '/api/reg-acc/sheet' && req.method === 'POST') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
       const raw = await readRequestBody(req);

@@ -4226,11 +4226,26 @@ async function saveNganmiuSmsKeys(opts = {}) {
   }
 }
 
+async function importAccountsFromSheet() {
+  const btn = $('autoRegImportSheetBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const j = await post('/api/reg-acc/import-sheet', {});
+    applyServerRegHistoryPayload({ historyBySlot: j.historyBySlot, selectedBySlot: j.selectedBySlot });
+    toast(j.msg || `Đã khôi phục ${j.imported || 0} tài khoản`);
+  } catch (e) {
+    toast(e.message || 'Không khôi phục được từ Sheet', true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function bindAutoRegLoopEvents() {
   if (_autoRegLoopBound) return;
   _autoRegLoopBound = true;
   $('autoRegLoopStartBtn')?.addEventListener('click', () => startAutoRegLoop());
   $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
+  $('autoRegImportSheetBtn')?.addEventListener('click', () => importAccountsFromSheet());
   $('autoRegNganmiuSaveBtn')?.addEventListener('click', () => saveNganmiuSmsKeys());
   $('autoRegNganmiuSwitchBtn')?.addEventListener('click', () => {
     const curActive = appState.regAcc?.nganmiuActiveIdx === 1 ? 1 : 0;
