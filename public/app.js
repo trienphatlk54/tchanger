@@ -451,31 +451,6 @@ class PhoneSlot {
                 <div class="q-log-wrap">
                   <div class="logbox q-logbox scroller" id="${k}-qLog" tabindex="0" aria-label="Nhật ký tóm tắt ${esc(this.label)}"></div>
                 </div>
-                <div class="q-box reg-box" id="${k}-qRegBox">
-                  <div class="reg-head">
-                    <b class="small">Tạo Account mới</b>
-                    <span class="pill" id="${k}-regPill">Credits: —</span>
-                    <span class="reg-proc-inline" id="${k}-regProcWrap" hidden>
-                      <span class="pill warn nowrap">⏳ Đang xử lý tạo account</span>
-                      <span class="reg-inline-log mono small" id="${k}-regInlineLog" title=""></span>
-                    </span>
-                    <span class="sp"></span>
-                    <button type="button" class="btn sm ghost" id="${k}-regRefreshBtn" title="Cập nhật Credits & cổng SMS">↻</button>
-                  </div>
-                  <div class="reg-row1">
-                    <select id="${k}-regProvider" aria-label="Cổng SMS"></select>
-                    <select id="${k}-regPlatform" aria-label="Nền tảng tạo account">
-                      <option value="web" selected>Web (1 cr)</option>
-                      <option value="mobile">Mobile (1.5 cr)</option>
-                    </select>
-                    <label class="small mute nowrap" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;flex:0 0 auto">
-                      <input type="checkbox" id="${k}-regBackSo" checked> Back số
-                    </label>
-                    <button type="button" class="btn sm" id="${k}-regStartBtn" style="flex:0 0 auto">Tạo Account</button>
-                  </div>
-                  <div id="${k}-regResult"></div>
-                  <div class="reg-hist-wrap scroller" id="${k}-regHistBox"></div>
-                </div>
               </div>
             </div>
 
@@ -710,8 +685,6 @@ class PhoneSlot {
     this.el('sideWifiBtn')?.addEventListener('click', () => this.cmd('wifi', {}));
     this.el('sideNextAccBtn')?.addEventListener('click', () => selectNextUnusedRegAccount(this));
     setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
-    this.el('regRefreshBtn').addEventListener('click', () => loadRegAccount(true));
-    this.el('regStartBtn').addEventListener('click', () => startRegAcc(this));
 
     this.el('accAuto').addEventListener('change', (e) => { this.el('bkName').disabled = e.target.checked; });
     this.el('bkName').addEventListener('keydown', (e) => { if (e.key === 'Enter') this.doBackup(); });
@@ -2288,7 +2261,9 @@ async function boot() {
   renderAutoRegLoop();
   loadAppSettings();
   loadRotProxies();
-  loadRegHistoryFromServer();
+  loadRegHistoryFromServer().then(() => {
+    if (!getCentralRegHistory().length) importAccountsFromSheet(true);
+  });
   loadRegAccount();
   loadAutoRegLoopStatus();
   await Promise.all(Array.from(appState.slots.values()).map((s) => s.reloadAll()));
@@ -2813,7 +2788,6 @@ function restoreSlotRegStoreLocal(slot) {
 }
 
 function syncRegControls() {
-  const active = appState.regActive;
   const info = appState.regAcc;
   const configured = new Set(info?.smsConfigured || []);
   const allProviders = [...REG_PROVIDERS];
@@ -2821,56 +2795,42 @@ function syncRegControls() {
     if (p && !allProviders.includes(p)) allProviders.push(p);
   }
 
-  for (const s of appState.slots.values()) {
-    const sel = s.el('regProvider');
-    if (sel) {
-      const prev = sel.value;
-      const ordered = [
-        ...allProviders.filter((p) => configured.has(p)),
-        ...allProviders.filter((p) => !configured.has(p)),
-      ];
-      sel.innerHTML = ordered
-        .map((p) => `<option value="${esc(p)}">${esc(p)}${configured.has(p) ? ' ✓' : ''}</option>`)
-        .join('');
-      if (prev && ordered.includes(prev)) sel.value = prev;
-      else if (ordered[0]) sel.value = ordered[0];
-    }
+  const sel = $('autoRegProvider');
+  if (sel) {
+    const prev = appState.autoRegLoop?.provider || sel.value;
+    const ordered = [
+      ...allProviders.filter((p) => configured.has(p)),
+      ...allProviders.filter((p) => !configured.has(p)),
+    ];
+    sel.innerHTML = ordered
+      .map((p) => `<option value="${esc(p)}">${esc(p)}${configured.has(p) ? ' ✓' : ''}</option>`)
+      .join('');
+    if (prev && ordered.includes(prev)) sel.value = prev;
+    else if (ordered[0]) sel.value = ordered[0];
+  }
+  const platSel = $('autoRegPlatform');
+  if (platSel && appState.autoRegLoop?.platform) {
+    platSel.value = appState.autoRegLoop.platform === 'web' ? 'web' : 'mobile';
+  }
+  const backChk = $('autoRegBackSo');
+  if (backChk && typeof appState.autoRegLoop?.allowBackSo === 'boolean') {
+    backChk.checked = appState.autoRegLoop.allowBackSo;
+  }
 
-    const pill = s.el('regPill');
-    const procWrap = s.el('regProcWrap');
-    const inlineLog = s.el('regInlineLog');
-    const isThisActive = Boolean(active && active.slotKey === s.key);
-    if (procWrap) procWrap.hidden = !isThisActive;
-    if (inlineLog) {
-      const logTxt = isThisActive ? (active.logLine || active.step || active.status || 'Khởi tạo…') : '';
-      inlineLog.textContent = logTxt;
-      inlineLog.title = logTxt;
-    }
-    if (pill) {
-      pill.hidden = isThisActive;
-      if (!isThisActive && info && info.ok) {
-        const linkUrl = info.sheetUrl || (info.sheetId ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(info.sheetId)}/edit` : '');
-        const sheetHtml = info.sheetConnected
-          ? (linkUrl
-              ? ` · Sheet: <a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer" title="Mở Google Sheet">${esc(info.sheetTab || 'Trang tính1')} ↗</a>`
-              : ` · Sheet: ${esc(info.sheetTab || 'OK')}`)
-          : '';
-        pill.innerHTML = `Credits: ${esc(info.credits)} · Hôm nay: ${esc(info.regToday)}${sheetHtml}`;
-        pill.className = 'pill ' + (info.credits > 0 ? 'ok' : 'bad');
-      } else if (!isThisActive) {
-        pill.textContent = 'Credits: —';
-        pill.className = 'pill';
-      }
-    }
-
-    const startBtn = s.el('regStartBtn');
-    if (startBtn) {
-      startBtn.disabled = Boolean(active);
-      if (active) {
-        startBtn.textContent = active.slotKey === s.key ? '⏳ Đang tạo…' : `⏳ ${active.slotLabel} đang chờ…`;
-      } else {
-        startBtn.textContent = 'Tạo Account';
-      }
+  const pill = $('autoRegAccountPill');
+  if (pill) {
+    if (info && info.ok) {
+      const linkUrl = info.sheetUrl || (info.sheetId ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(info.sheetId)}/edit` : '');
+      const sheetHtml = info.sheetConnected
+        ? (linkUrl
+            ? ` · Sheet: <a href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer" title="Mở Google Sheet">${esc(info.sheetTab || 'Trang tính1')} ↗</a>`
+            : ` · Sheet: ${esc(info.sheetTab || 'OK')}`)
+        : '';
+      pill.innerHTML = `Credits: ${esc(info.credits)} · Hôm nay: ${esc(info.regToday)}${sheetHtml}`;
+      pill.className = 'pill ' + (info.credits > 0 ? 'ok' : 'bad');
+    } else {
+      pill.textContent = 'Credits: —';
+      pill.className = 'pill';
     }
   }
 }
@@ -3021,10 +2981,8 @@ async function loadRegAccount(showToast = false) {
         }
       }
       syncRegControls();
-      for (const s of appState.slots.values()) {
-        const pill = s.el('regPill');
-        if (pill) { pill.textContent = 'Lỗi key'; pill.className = 'pill bad'; }
-      }
+      const pill = $('autoRegAccountPill');
+      if (pill) { pill.textContent = 'Lỗi key'; pill.className = 'pill bad'; }
       if (showToast) toast(`Tạo Account: ${e.message}`, true);
     }
   }
@@ -3038,10 +2996,51 @@ function copyRegVal(label, val) {
   );
 }
 
+function findCentralItem(itemId) {
+  if (!itemId) return null;
+  for (const s of appState.slots.values()) {
+    const f = (s.regHistory || []).find((x) => x.id === itemId);
+    if (f) return f;
+  }
+  return null;
+}
+
+function getCentralRegHistory() {
+  const byKey = new Map();
+  for (const s of appState.slots.values()) {
+    for (const it of (s.regHistory || [])) {
+      if (!it || !it.data) continue;
+      const k = it.id || `${it.data.username || ''}|${it.data.phone || ''}`;
+      const prev = byKey.get(k);
+      if (!prev) {
+        byKey.set(k, { ...it });
+      } else {
+        byKey.set(k, {
+          ...prev,
+          ...it,
+          sentUser: Boolean(prev.sentUser || it.sentUser),
+          sentPass: Boolean(prev.sentPass || it.sentPass),
+          doneAt: Number(prev.doneAt || it.doneAt) || undefined,
+          doneTimeStr: it.doneTimeStr || prev.doneTimeStr || '',
+          deviceInfo: it.deviceInfo || prev.deviceInfo || null,
+        });
+      }
+    }
+  }
+  return Array.from(byKey.values());
+}
+
 function markRegFieldSent(slot, itemId, field = 'other') {
   const targetId = itemId || slot.regState?.itemId || slot.regSelectedId || '';
   if (!targetId) return;
-  const item = slot.regHistory.find((x) => x.id === targetId);
+  let item = (slot.regHistory || []).find((x) => x.id === targetId);
+  if (!item) {
+    const central = findCentralItem(targetId);
+    if (central) {
+      item = { ...central };
+      slot.regHistory = [item, ...(slot.regHistory || [])];
+    }
+  }
   if (!item) return;
   if (field === 'username') item.sentUser = true;
   if (field === 'password') item.sentPass = true;
@@ -3059,6 +3058,17 @@ function markRegFieldSent(slot, itemId, field = 'other') {
     item.deviceInfo = devInfo;
   }
   item.updatedAt = Date.now();
+  for (const s of appState.slots.values()) {
+    const other = (s.regHistory || []).find((x) => x.id === targetId);
+    if (other && other !== item) {
+      if (field === 'username') other.sentUser = true;
+      if (field === 'password') other.sentPass = true;
+      if (item.doneAt && !other.doneAt) other.doneAt = item.doneAt;
+      if (item.deviceInfo) other.deviceInfo = item.deviceInfo;
+      other.updatedAt = item.updatedAt;
+      saveSlotRegStoreLocal(s);
+    }
+  }
   saveSlotRegStoreLocal(slot);
   renderRegHistory(slot);
   syncFloatingRegButtons(slot);
@@ -3068,6 +3078,11 @@ function markRegFieldSent(slot, itemId, field = 'other') {
     field: field || 'other',
     doneAt: item.doneAt || undefined,
     deviceInfo: item.deviceInfo || null,
+  }).then((res) => {
+    if (res?.item?.doneTimeStr) {
+      item.doneTimeStr = res.item.doneTimeStr;
+      renderCentralAccountTable();
+    }
   }).catch(() => {});
 }
 
@@ -3076,7 +3091,7 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
   if (!slot.P) { toast(`[${slot.label}] Màn hình chưa kết nối`, true); return; }
   if (fieldKey === 'username' || fieldKey === 'password') {
     const targetId = itemId || slot.regState?.itemId || slot.regSelectedId || '';
-    const item = targetId ? (slot.regHistory || []).find((x) => x.id === targetId) : null;
+    const item = targetId ? ((slot.regHistory || []).find((x) => x.id === targetId) || findCentralItem(targetId)) : null;
     if (item && item.sentUser && item.sentPass) {
       const accName = item.data?.username || val;
       if (!confirm(`[${slot.label}] Cảnh báo trùng acc: Tài khoản "${accName}" đã ở trạng thái ĐÃ LÀM.\nBạn vẫn muốn tiếp tục gửi ${label}?`)) {
@@ -3090,14 +3105,18 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
 }
 
 function selectNextUnusedRegAccount(slot) {
-  const unused = [...(slot.regHistory || [])]
+  const takenByOthers = new Set();
+  for (const s of appState.slots.values()) {
+    if (s.key !== slot.key && s.regSelectedId) takenByOthers.add(s.regSelectedId);
+  }
+  const unused = getCentralRegHistory()
     .filter((it) => !(it.sentUser && it.sentPass))
     .sort((a, b) => regItemTimeMs(b) - regItemTimeMs(a));
   if (!unused.length) {
     toast(`[${slot.label}] Không còn acc chưa làm`, true);
     return;
   }
-  const picked = unused[0];
+  const picked = unused.find((it) => !takenByOthers.has(it.id)) || unused[0];
   selectRegHistoryItem(slot, picked.id);
   toast(`[${slot.label}] Đã chọn acc tiếp theo: ${picked.data?.username || picked.id}`);
 }
@@ -3183,8 +3202,14 @@ function regApiCreatedAt(src, data = null) {
 }
 
 function selectRegHistoryItem(slot, itemId) {
-  const item = slot.regHistory.find((x) => x.id === itemId);
-  if (!item) return;
+  if (!slot) return;
+  let item = (slot.regHistory || []).find((x) => x.id === itemId);
+  if (!item) {
+    const central = findCentralItem(itemId);
+    if (!central) return;
+    item = { ...central };
+    slot.regHistory = [item, ...(slot.regHistory || [])];
+  }
   slot.regSelectedId = item.id;
   slot.regState = {
     pending: false,
@@ -3380,28 +3405,39 @@ function regItemTimeMs(it) {
   return Number(it?.createdAt) || Number(it?.updatedAt) || 0;
 }
 
-function renderRegHistory(slot) {
-  const box = slot.el('regHistBox');
+function renderCentralAccountTable() {
+  const box = $('centralAccBox');
+  const stats = $('centralAccStats');
   if (!box) return;
-  const list = [...(slot.regHistory || [])].sort((a, b) => {
+  const list = getCentralRegHistory().sort((a, b) => {
     const da = Boolean(a.sentUser && a.sentPass);
     const db = Boolean(b.sentUser && b.sentPass);
     if (da !== db) return da ? 1 : -1;
-    if (!da) return regItemTimeMs(a) - regItemTimeMs(b);
+    if (!da) return regItemTimeMs(b) - regItemTimeMs(a);
     const ta = Number(a.doneAt) || Number(a.updatedAt) || regItemTimeMs(a);
     const tb = Number(b.doneAt) || Number(b.updatedAt) || regItemTimeMs(b);
     return tb - ta;
   });
   const todoCount = list.filter((it) => !(it.sentUser && it.sentPass)).length;
+  if (stats) stats.textContent = `Chưa làm: ${todoCount} · Tổng: ${list.length}`;
+
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
         <thead><tr><th>Chọn</th><th>Status (0)</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th></tr></thead>
-        <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào được tạo.</td></tr></tbody>
+        <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào trên Sheet.</td></tr></tbody>
       </table>
     `;
-    box.style.maxBlockSize = '';
     return;
+  }
+
+  const pickedById = new Map();
+  for (const s of appState.slots.values()) {
+    if (s.regSelectedId) {
+      const arr = pickedById.get(s.regSelectedId) || [];
+      arr.push(s.label.replace('Máy ', 'M'));
+      pickedById.set(s.regSelectedId, arr);
+    }
   }
 
   box.innerHTML = `
@@ -3421,16 +3457,19 @@ function renderRegHistory(slot) {
         ${list.map((it) => {
           const d = it.data || {};
           const done = Boolean(it.sentUser && it.sentPass);
-          const picked = it.id === slot.regSelectedId;
+          const usingTags = pickedById.get(it.id) || [];
+          const picked = usingTags.length > 0;
           const apiTime = regApiCreatedAt(it, d);
-          const doneAtVal = it.doneAt || (done ? (it.updatedAt || '') : '');
-          const devTxt = it.deviceInfo && (it.deviceInfo.model || it.deviceInfo.serial)
-            ? [it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · ')
+          const doneTimeDisplay = it.doneTimeStr
+            ? dtShort(it.doneTimeStr)
+            : (it.doneAt ? dtShort(it.doneAt) : (done && it.updatedAt ? dtShort(it.updatedAt) : '—'));
+          const devTxt = it.deviceInfo && (it.deviceInfo.label || it.deviceInfo.model || it.deviceInfo.serial)
+            ? [it.deviceInfo.label, it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · ')
             : '—';
           return `
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
               <td>
-                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-reg-pick="${esc(it.id)}">${picked ? 'Using' : 'Chọn'}</button>
+                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-central-pick="${esc(it.id)}">${picked ? `Using (${esc(usingTags.join(','))})` : 'Chọn'}</button>
               </td>
               <td>
                 <label class="reg-st-badge ${done ? 'bad' : 'ok'}">
@@ -3438,11 +3477,11 @@ function renderRegHistory(slot) {
                   <span>${done ? 'Đã làm' : 'Chưa làm'}</span>
                 </label>
               </td>
-              <td class="mono small reg-hist-cell-trunc" title="${esc(d.username || '')}">${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
-              <td class="mono small reg-hist-cell-trunc mute" title="${esc(d.password || '')}">${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
+              <td class="mono small reg-hist-cell-trunc${d.username ? ' reg-send-cell' : ''}" ${d.username ? `data-central-send="username" data-id="${esc(it.id)}" title="Click gửi Username vào máy đang chọn"` : ''}>${esc(d.username || '—')}${it.sentUser ? ' ✓' : ''}</td>
+              <td class="mono small reg-hist-cell-trunc mute${d.password ? ' reg-send-cell' : ''}" ${d.password ? `data-central-send="password" data-id="${esc(it.id)}" title="Click gửi Mật khẩu vào máy đang chọn"` : ''}>${esc(d.password || '—')}${it.sentPass ? ' ✓' : ''}</td>
               <td class="small mute" title="${apiTime ? esc(dt(apiTime)) : ''}">${apiTime ? esc(dtShort(apiTime)) : '—'}</td>
-              <td class="small mute" title="${doneAtVal ? esc(dt(doneAtVal)) : ''}">${doneAtVal ? esc(dtShort(doneAtVal)) : '—'}</td>
-              <td class="small mute reg-hist-cell-trunc" title="${esc(it.deviceInfo?.label ? `${it.deviceInfo.label} · ${devTxt}` : devTxt)}">${esc(devTxt)}</td>
+              <td class="small mute">${esc(doneTimeDisplay)}</td>
+              <td class="small mute reg-hist-cell-trunc" title="${esc(devTxt)}">${esc(devTxt)}</td>
             </tr>
           `;
         }).join('')}
@@ -3450,13 +3489,30 @@ function renderRegHistory(slot) {
     </table>
   `;
 
-  for (const btn of box.querySelectorAll('[data-reg-pick]')) {
-    btn.addEventListener('click', () => selectRegHistoryItem(slot, btn.dataset.regPick));
+  for (const btn of box.querySelectorAll('[data-central-pick]')) {
+    btn.addEventListener('click', () => {
+      const target = appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+      if (!target) return;
+      selectRegHistoryItem(target, btn.dataset.centralPick);
+      toast(`[${target.label}] Đã chọn acc`);
+    });
   }
-  box.scrollTop = 0;
-  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5, null, () => {
-    box.scrollTop = 0;
-  });
+  for (const cell of box.querySelectorAll('[data-central-send]')) {
+    cell.addEventListener('click', () => {
+      const target = appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+      if (!target) { toast('Chưa chọn máy nào', true); return; }
+      const item = findCentralItem(cell.dataset.id);
+      if (!item) return;
+      const field = cell.dataset.centralSend;
+      const val = item.data?.[field] || '';
+      const lbl = field === 'username' ? 'Username' : 'Mật khẩu';
+      sendRegValToPhone(target, lbl, val, field, item.id);
+    });
+  }
+}
+
+function renderRegHistory(slot) {
+  renderCentralAccountTable();
 }
 
 let _pendingRestoreWarn = null;
@@ -4226,17 +4282,31 @@ async function saveNganmiuSmsKeys(opts = {}) {
   }
 }
 
-async function importAccountsFromSheet() {
-  const btn = $('autoRegImportSheetBtn');
+async function importAccountsFromSheet(silent = false) {
+  const btn = $('centralImportSheetBtn');
   if (btn) btn.disabled = true;
   try {
     const j = await post('/api/reg-acc/import-sheet', {});
     applyServerRegHistoryPayload({ historyBySlot: j.historyBySlot, selectedBySlot: j.selectedBySlot });
-    toast(j.msg || `Đã khôi phục ${j.imported || 0} tài khoản`);
+    renderCentralAccountTable();
+    if (!silent) toast(j.msg || `Đã khôi phục ${j.imported || 0} tài khoản`);
   } catch (e) {
-    toast(e.message || 'Không khôi phục được từ Sheet', true);
+    if (!silent) toast(e.message || 'Không khôi phục được từ Sheet', true);
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+async function saveAutoRegConfig() {
+  const provider = $('autoRegProvider')?.value || 'nganmiu';
+  const platform = $('autoRegPlatform')?.value === 'web' ? 'web' : 'mobile';
+  const allowBackSo = Boolean($('autoRegBackSo')?.checked);
+  try {
+    const j = await post('/api/reg-acc/auto-loop/config', { provider, platform, allowBackSo });
+    if (j?.autoLoop) appState.autoRegLoop = j.autoLoop;
+    toast(`Đã cập nhật cấu hình Auto: ${provider} · ${platform === 'web' ? 'Web (1 cr)' : 'Mobile (1.5 cr)'}`);
+  } catch (e) {
+    toast(e.message || 'Không cập nhật được cấu hình Auto', true);
   }
 }
 
@@ -4245,7 +4315,11 @@ function bindAutoRegLoopEvents() {
   _autoRegLoopBound = true;
   $('autoRegLoopStartBtn')?.addEventListener('click', () => startAutoRegLoop());
   $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
-  $('autoRegImportSheetBtn')?.addEventListener('click', () => importAccountsFromSheet());
+  $('centralImportSheetBtn')?.addEventListener('click', () => importAccountsFromSheet(false));
+  $('autoRegRefreshBtn')?.addEventListener('click', () => loadRegAccount(true));
+  $('autoRegProvider')?.addEventListener('change', () => saveAutoRegConfig());
+  $('autoRegPlatform')?.addEventListener('change', () => saveAutoRegConfig());
+  $('autoRegBackSo')?.addEventListener('change', () => saveAutoRegConfig());
   $('autoRegNganmiuSaveBtn')?.addEventListener('click', () => saveNganmiuSmsKeys());
   $('autoRegNganmiuSwitchBtn')?.addEventListener('click', () => {
     const curActive = appState.regAcc?.nganmiuActiveIdx === 1 ? 1 : 0;
@@ -4392,19 +4466,20 @@ async function startAutoRegLoop() {
     toast('Chưa có máy nào để chạy', true);
     return;
   }
+  const provider = $('autoRegProvider')?.value || 'nganmiu';
+  const platform = $('autoRegPlatform')?.value === 'web' ? 'web' : 'mobile';
+  const allowBackSo = Boolean($('autoRegBackSo')?.checked);
   const providersBySlot = {};
   const backSoBySlot = {};
   for (const s of slots) {
-    providersBySlot[s.key] = s.el('regProvider')?.value || 'nganmiu';
-    backSoBySlot[s.key] = Boolean(s.el('regBackSo')?.checked);
-    const platSel = s.el('regPlatform');
-    if (platSel) platSel.value = 'mobile';
+    providersBySlot[s.key] = provider;
+    backSoBySlot[s.key] = allowBackSo;
   }
   try {
-    const j = await post('/api/reg-acc/auto-loop/start', { providersBySlot, backSoBySlot });
+    const j = await post('/api/reg-acc/auto-loop/start', { provider, platform, allowBackSo, providersBySlot, backSoBySlot });
     applyAutoLoopPayload(j);
     scheduleAutoLoopPoll();
-    toast('Đã bật Auto tạo Account (vẫn chạy ngầm khi đóng web)');
+    toast(`Đã bật Auto tạo Account (${provider} · ${platform === 'web' ? 'Web' : 'Mobile'})`);
   } catch (e) {
     toast(e.message || 'Không bật được Auto tạo Account', true);
   }

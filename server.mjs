@@ -60,8 +60,8 @@ const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
 const VUBEL_WEB_TOKEN = (process.env.VUBEL_WEB_TOKEN || '').trim();
 const NGANMIU_KEY_1 = (process.env.NGANMIU_KEY_1 || '').trim();
 const NGANMIU_KEY_2 = (process.env.NGANMIU_KEY_2 || '').trim();
-const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1Fy38rFrx6T-9h_a7Jbz2P6Na63PJrKKuzSorWmL6KiY/edit?gid=0#gid=0').trim();
-const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'pee_accounts').trim();
+const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1US5tDCdrkLLzoPAPWfxqPu2stmLR2IsnC7arZT-8llo/edit?gid=0#gid=0').trim();
+const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
 const GOOGLE_SHEET_WEBHOOK_URL = (process.env.GOOGLE_SHEET_WEBHOOK_URL || '').trim();
 const GOOGLE_SERVICE_ACCOUNT_JSON = (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
 const GOOGLE_SERVICE_ACCOUNT_FILE = (process.env.GOOGLE_SERVICE_ACCOUNT_FILE || '').trim();
@@ -83,6 +83,9 @@ function defaultAutoLoopState() {
     currentSlotLabel: '',
     phase: 'idle',
     statusText: '',
+    provider: 'nganmiu',
+    platform: 'mobile',
+    allowBackSo: true,
     providersBySlot: {},
     backSoBySlot: {},
     logs: [],
@@ -539,16 +542,19 @@ function ensureAutoRegLoopWorker() {
         regStore.autoLoop.statusText = `Đang chạy: ${node.label}…`;
         persistRegStore();
 
-        const provider = regStore.autoLoop.providersBySlot?.[node.key] || 'nganmiu';
-        const allowBackSo = regStore.autoLoop.backSoBySlot?.[node.key] !== false;
+        const provider = regStore.autoLoop.provider || regStore.autoLoop.providersBySlot?.[node.key] || 'nganmiu';
+        const platform = regStore.autoLoop.platform === 'web' ? 'web' : 'mobile';
+        const allowBackSo = regStore.autoLoop.allowBackSo !== undefined
+          ? (regStore.autoLoop.allowBackSo !== false)
+          : (regStore.autoLoop.backSoBySlot?.[node.key] !== false);
         setActiveRegJob({
           slotKey: node.key,
           jobId: `auto_${Date.now()}`,
           provider,
-          platform: 'mobile',
+          platform,
           status: 'starting',
           step: 'Khởi tạo…',
-          logLine: `Tạo Account mới (${provider} · mobile)…`,
+          logLine: `Tạo Account mới (${provider} · ${platform})…`,
           startedAt: Date.now(),
         });
 
@@ -557,7 +563,7 @@ function ensureAutoRegLoopWorker() {
           res = await executeSingleRegAttempt({
             slotKey: node.key,
             provider,
-            platform: 'mobile',
+            platform,
             allowBackSo,
             tabId: `tc_${node.key}`,
             onStatus: (ph, msg) => {
@@ -579,7 +585,7 @@ function ensureAutoRegLoopWorker() {
             res = await executeSingleRegAttempt({
               slotKey: node.key,
               provider,
-              platform: 'mobile',
+              platform,
               allowBackSo,
               tabId: `tc_${node.key}`,
               onStatus: (ph, msg) => {
@@ -651,11 +657,25 @@ function ensureAutoRegLoopWorker() {
   })();
 }
 
+function findRegItemAnywhere(slotKey, itemId) {
+  const targetId = itemId || (slotKey && regStore.selectedBySlot[slotKey]) || '';
+  if (!targetId) return null;
+  if (slotKey && Array.isArray(regStore.historyBySlot[slotKey])) {
+    const f = regStore.historyBySlot[slotKey].find((x) => x.id === targetId);
+    if (f) return f;
+  }
+  for (const list of Object.values(regStore.historyBySlot || {})) {
+    if (!Array.isArray(list)) continue;
+    const f = list.find((x) => x.id === targetId);
+    if (f) return f;
+  }
+  return null;
+}
+
 function mergeRegLoginData(slotKey, loginData, itemId = null) {
   if (!slotKey || !loginData) return null;
   const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
-  const targetId = itemId || regStore.selectedBySlot[slotKey] || '';
-  let item = (targetId && list.find((x) => x.id === targetId)) || list[0] || null;
+  let item = findRegItemAnywhere(slotKey, itemId) || list[0] || null;
   if (!item) {
     return addRegHistoryItem(slotKey, {
       username: loginData.account?.username || '',
@@ -683,9 +703,7 @@ function mergeRegLoginData(slotKey, loginData, itemId = null) {
 function buildShopeeAuthPayload(body = {}) {
   const slotKey = String(body.slotKey || '').trim();
   const itemId = String(body.itemId || '').trim();
-  const list = (slotKey && Array.isArray(regStore.historyBySlot[slotKey])) ? regStore.historyBySlot[slotKey] : [];
-  const targetId = itemId || (slotKey && regStore.selectedBySlot[slotKey]) || '';
-  const savedItem = (targetId && list.find((x) => x.id === targetId)) || null;
+  const savedItem = findRegItemAnywhere(slotKey, itemId);
   const sd = savedItem?.data || {};
 
   const cookieVubel = String(body.cookie_vubel || sd.cookie_vubel || '').trim();
@@ -1556,17 +1574,18 @@ function extractSheetId(urlOrId) {
 
 async function ensureVubelSheetLinked(force = false) {
   if (!getVubelApiKey() || !VUBEL_SHEET_URL) return null;
+  const targetId = extractSheetId(VUBEL_SHEET_URL);
   try {
     if (!force) {
       const info = await vubelFetch('/account', 'GET');
       const curId = info.json?.data?.sheet?.sheetId || '';
-      if (info.ok && info.json?.data?.sheet?.connected && curId) {
+      if (info.ok && info.json?.data?.sheet?.connected && curId === targetId) {
         return info.json.data.sheet;
       }
     }
     const res = await vubelFetch('/account/sheet', 'POST', {
       sheetUrl: VUBEL_SHEET_URL,
-      sheetTab: VUBEL_SHEET_TAB || 'pee_accounts',
+      sheetTab: VUBEL_SHEET_TAB || 'Trang tính1',
     });
     if (res.ok && res.json?.ok) {
       console.log(`[vubel] Linked Google Sheet -> ${res.json.sheet?.sheetId} (${res.json.sheet?.sheetTab})`);
@@ -1704,7 +1723,7 @@ async function syncSpcStToGoogleSheet(opts = {}) {
       const headers = Array.isArray(values[0]) ? [...values[0]] : [];
       let colIdx = headers.findIndex((h) => String(h || '').trim().toUpperCase() === 'SPC_ST');
       if (colIdx === -1) {
-        colIdx = Math.max(5, headers.length);
+        colIdx = Math.max(6, headers.length);
         const colLetter = colIndexToA1(colIdx);
         await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}1`)}?valueInputOption=RAW`, {
           method: 'PUT',
@@ -1772,20 +1791,36 @@ async function syncSpcStToGoogleSheet(opts = {}) {
 }
 
 async function resolveTargetGoogleSheet() {
-  let sheetId = '';
-  let sheetTab = '';
+  const cfgId = extractSheetId(VUBEL_SHEET_URL);
+  if (cfgId) {
+    return { sheetId: cfgId, sheetTab: VUBEL_SHEET_TAB || 'Trang tính1' };
+  }
   try {
     const acc = await vubelFetch('/account', 'GET');
     if (acc.ok && acc.json?.data?.sheet?.sheetId) {
-      sheetId = String(acc.json.data.sheet.sheetId).trim();
-      sheetTab = String(acc.json.data.sheet.sheetTab || 'pee_accounts').trim();
+      return {
+        sheetId: String(acc.json.data.sheet.sheetId).trim(),
+        sheetTab: String(acc.json.data.sheet.sheetTab || 'Trang tính1').trim(),
+      };
     }
   } catch {}
-  if (!sheetId) {
-    sheetId = extractSheetId(VUBEL_SHEET_URL);
-    sheetTab = VUBEL_SHEET_TAB || 'pee_accounts';
-  }
-  return { sheetId, sheetTab };
+  return { sheetId: '', sheetTab: 'Trang tính1' };
+}
+
+function formatVnDateTime(ts = Date.now()) {
+  const d = new Date(Number(ts) || Date.now());
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(d);
+  const m = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${m.day}/${m.month}/${m.year} ${m.hour}:${m.minute}:${m.second}`;
 }
 
 async function syncDoneToGoogleSheet(item = {}) {
@@ -1795,6 +1830,7 @@ async function syncDoneToGoogleSheet(item = {}) {
   const password = String(d.password || '').trim();
   const accountLine = String(d.accountLine || '').trim();
   if (!username && !phone && !accountLine) return { saved: false, reason: 'empty_account' };
+  const doneTimeStr = String(item.doneTimeStr || formatVnDateTime(item.doneAt || Date.now())).trim();
 
   const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
   if (!sheetId) return { saved: false, reason: 'no_sheet' };
@@ -1811,6 +1847,9 @@ async function syncDoneToGoogleSheet(item = {}) {
           columnIndex: 4,
           columnLetter: 'E',
           value: 'DONE',
+          timeColumnIndex: 5,
+          timeColumnLetter: 'F',
+          timeValue: doneTimeStr,
           phone,
           username,
           password,
@@ -1822,7 +1861,7 @@ async function syncDoneToGoogleSheet(item = {}) {
       if (!r.ok || j.ok === false) {
         return { saved: false, reason: 'webhook_error', msg: j.msg || j.error || `Webhook HTTP ${r.status}` };
       }
-      return { saved: true, via: 'webhook', column: 'E', row: j.row || null };
+      return { saved: true, via: 'webhook', column: 'E:F', row: j.row || null };
     } catch (e) {
       return { saved: false, reason: 'webhook_error', msg: e.message };
     }
@@ -1858,17 +1897,17 @@ async function syncDoneToGoogleSheet(item = {}) {
       if (matchRowNum <= 0) {
         return { saved: false, reason: 'row_not_found' };
       }
-      const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!E${matchRowNum}`)}?valueInputOption=RAW`, {
+      const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!E${matchRowNum}:F${matchRowNum}`)}?valueInputOption=RAW`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ values: [['DONE']] }),
+        body: JSON.stringify({ values: [['DONE', doneTimeStr]] }),
         signal: AbortSignal.timeout(15000),
       });
       if (!putRes.ok) {
         const pj = await putRes.json().catch(() => ({}));
         return { saved: false, reason: 'sheets_api_error', msg: pj.error?.message || `Sheets PUT HTTP ${putRes.status}` };
       }
-      return { saved: true, via: 'sheets_api', column: 'E', row: matchRowNum };
+      return { saved: true, via: 'sheets_api', column: 'E:F', row: matchRowNum };
     } catch (e) {
       return { saved: false, reason: 'sheets_api_error', msg: e.message };
     }
@@ -2207,14 +2246,21 @@ const server = http.createServer(async (req, res) => {
       if (!slotKey || !id || !['username', 'password', 'phone', 'spc_st', 'other'].includes(field)) {
         return sendJson(res, 400, { ok: false, msg: 'Tham số không hợp lệ' });
       }
-      const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
-      const found = list.find((x) => x.id === id);
+      let found = (Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : []).find((x) => x.id === id);
+      if (!found) {
+        for (const list of Object.values(regStore.historyBySlot || {})) {
+          if (!Array.isArray(list)) continue;
+          found = list.find((x) => x.id === id);
+          if (found) break;
+        }
+      }
       if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
       const wasDone = Boolean(found.sentUser && found.sentPass);
       if (field === 'username') found.sentUser = true;
       if (field === 'password') found.sentPass = true;
-      if (found.sentUser && found.sentPass && !found.doneAt) {
-        found.doneAt = Number(body.doneAt) || Date.now();
+      if (found.sentUser && found.sentPass) {
+        if (!found.doneAt) found.doneAt = Number(body.doneAt) || Date.now();
+        if (!found.doneTimeStr) found.doneTimeStr = formatVnDateTime(found.doneAt);
       }
       const devInfo = sanitizeDeviceInfo(body.deviceInfo);
       if (devInfo) found.deviceInfo = devInfo;
@@ -2315,6 +2361,7 @@ const server = http.createServer(async (req, res) => {
         if (!username) continue;
         const colE = String(cols[4] || '').trim().toUpperCase();
         const isSheetDone = colE === 'DONE';
+        const doneTimeStr = String(cols[5] || '').trim();
         const uKey = username.toLowerCase();
         const existing = existingByUser.get(uKey);
         if (existing) {
@@ -2322,8 +2369,11 @@ const server = http.createServer(async (req, res) => {
             existing.sentUser = true;
             existing.sentPass = true;
             existing.doneAt = existing.doneAt || Date.now();
+            if (doneTimeStr) existing.doneTimeStr = doneTimeStr;
             existing.updatedAt = Date.now();
             updatedDone++;
+          } else if (doneTimeStr && !existing.doneTimeStr) {
+            existing.doneTimeStr = doneTimeStr;
           }
           continue;
         }
@@ -2347,6 +2397,7 @@ const server = http.createServer(async (req, res) => {
             added.sentPass = true;
             added.doneAt = added.doneAt || Date.now();
           }
+          if (doneTimeStr) added.doneTimeStr = doneTimeStr;
         }
         imported++;
       }
@@ -2473,6 +2524,9 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
       if (!regStore.autoLoop) regStore.autoLoop = defaultAutoLoopState();
+      if (body.provider) regStore.autoLoop.provider = String(body.provider).trim();
+      if (body.platform) regStore.autoLoop.platform = body.platform === 'web' ? 'web' : 'mobile';
+      if ('allowBackSo' in body) regStore.autoLoop.allowBackSo = body.allowBackSo !== false;
       if (body.providersBySlot && typeof body.providersBySlot === 'object') {
         regStore.autoLoop.providersBySlot = body.providersBySlot;
       }
@@ -2482,6 +2536,19 @@ const server = http.createServer(async (req, res) => {
       regStore.autoLoop.running = true;
       persistRegStore();
       ensureAutoRegLoopWorker();
+      return sendJson(res, 200, { ok: true, autoLoop: regStore.autoLoop });
+    }
+
+    if (p === '/api/reg-acc/auto-loop/config' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const raw = await readRequestBody(req);
+      let body = {};
+      try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
+      if (!regStore.autoLoop) regStore.autoLoop = defaultAutoLoopState();
+      if (body.provider) regStore.autoLoop.provider = String(body.provider).trim();
+      if (body.platform) regStore.autoLoop.platform = body.platform === 'web' ? 'web' : 'mobile';
+      if ('allowBackSo' in body) regStore.autoLoop.allowBackSo = body.allowBackSo !== false;
+      persistRegStore();
       return sendJson(res, 200, { ok: true, autoLoop: regStore.autoLoop });
     }
 

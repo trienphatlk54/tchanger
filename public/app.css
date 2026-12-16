@@ -1354,6 +1354,51 @@ table.rot-table th, table.rot-table td {
   table.rot-table td:nth-child(8)::before { content: "Hết hạn: "; font-weight: 600; color: var(--muted); }
 }
 
+/* Central 2-Column Account Table + Auto Reg */
+.central-reg-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 1020px) {
+  .central-reg-grid { grid-template-columns: 1fr; }
+}
+.central-acc-wrap {
+  max-block-size: 380px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.central-acc-wrap table.reg-hist-tbl {
+  width: 100%;
+  font-size: 11px;
+}
+.central-acc-wrap table.reg-hist-tbl thead th {
+  font-size: 10.5px;
+  padding: 5px 6px;
+}
+.central-acc-wrap table.reg-hist-tbl tbody td {
+  padding: 4px 6px;
+}
+.auto-reg-cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.auto-reg-cfg-row select {
+  padding: 4px 6px;
+  font-size: 11.5px;
+  height: 28px;
+}
+
 /* Auto tạo Account luân phiên */
 .auto-reg-head {
   display: flex;

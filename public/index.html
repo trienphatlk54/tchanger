@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 3 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=41">
+  <link rel="stylesheet" href="/app.css?v=42">
 </head>
 <body>
   <header class="topbar">
@@ -52,45 +52,70 @@
     <!-- 2 máy song song trên cùng 1 trang -->
     <div class="dual-grid" id="dualGrid"></div>
 
-    <!-- Auto tạo Account luân phiên giữa các máy -->
-    <section class="card" id="autoRegLoopCard">
-      <div class="auto-reg-head">
-        <h2 style="margin:0;font-size:15px">Auto tạo Account (Mobile 1.5 cr)</h2>
-        <span class="pill" id="autoRegLoopPill">Đang dừng</span>
-        <span class="pill" id="autoRegLoopStats">Thành công: 0 · Thất bại: 0</span>
-        <span class="sp"></span>
-        <button type="button" class="btn sm" id="autoRegLoopStartBtn">▶ Bắt đầu</button>
-        <button type="button" class="btn sm danger" id="autoRegLoopStopBtn" disabled>■ Dừng</button>
-      </div>
-      <div class="auto-reg-sms-grid">
-        <div class="auto-reg-sms-row">
-          <label class="small mute nowrap" for="autoRegVubelApiKey">Key Vubel:</label>
-          <input id="autoRegVubelApiKey" type="text" class="mono small" placeholder="vubel_xxx…" autocomplete="off" spellcheck="false">
-          <label class="small mute nowrap" for="autoRegVubelWebToken">Web Token:</label>
-          <input id="autoRegVubelWebToken" type="password" class="mono small" placeholder="vubel_token từ dodanhvu.net (tùy chọn)…" autocomplete="off" spellcheck="false">
-        </div>
-        <div class="auto-reg-sms-row">
-          <label class="small mute nowrap" for="autoRegNganmiuKey1">Key Nganmiu 1:</label>
-          <input id="autoRegNganmiuKey1" type="text" class="mono small" placeholder="Key SMS Nganmiu 1…" autocomplete="off" spellcheck="false">
-          <span class="pill" id="autoRegNganmiuBadge1">Dự phòng</span>
-        </div>
-        <div class="auto-reg-sms-row">
-          <label class="small mute nowrap" for="autoRegNganmiuKey2">Key Nganmiu 2:</label>
-          <input id="autoRegNganmiuKey2" type="text" class="mono small" placeholder="Key SMS Nganmiu 2…" autocomplete="off" spellcheck="false">
-          <span class="pill" id="autoRegNganmiuBadge2">Dự phòng</span>
-        </div>
-        <div class="auto-reg-sms-actions">
-          <span class="small mute" id="autoRegNganmiuHint">Tự đổi key khi lỗi hoặc quá 10 phiên thuê SIM</span>
+    <!-- 2 cột: Bảng dữ liệu Account tập trung & Auto tạo Account -->
+    <div class="central-reg-grid" id="centralRegGrid">
+      <section class="card" id="centralAccCard">
+        <div class="auto-reg-head">
+          <h2 style="margin:0;font-size:15px">Bảng dữ liệu Account</h2>
+          <span class="pill" id="centralAccStats">Chưa làm: 0 · Tổng: 0</span>
           <span class="sp"></span>
-          <button type="button" class="btn sm ghost" id="autoRegImportSheetBtn" title="Khôi phục danh sách acc từ Google Sheet">↻ Khôi phục từ Sheet</button>
-          <button type="button" class="btn sm ghost" id="autoRegNganmiuSwitchBtn">⇄ Đổi key</button>
-          <button type="button" class="btn sm ghost" id="autoRegNganmiuSaveBtn">Lưu cấu hình</button>
+          <button type="button" class="btn sm ghost" id="centralImportSheetBtn" title="Đồng bộ danh sách từ Google Sheet">↻ Tải từ Sheet</button>
         </div>
-      </div>
-      <div class="auto-reg-results scroller" id="autoRegLoopResults">
-        <div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy.</div>
-      </div>
-    </section>
+        <div tabindex="0" role="region" aria-label="Bảng dữ liệu Account tập trung" class="central-acc-wrap scroller" id="centralAccBox">
+          <div class="small mute" style="padding:10px">Đang tải dữ liệu từ Sheet…</div>
+        </div>
+      </section>
+
+      <section class="card" id="autoRegLoopCard">
+        <div class="auto-reg-head">
+          <h2 style="margin:0;font-size:15px">Auto tạo Account</h2>
+          <span class="pill" id="autoRegLoopPill">Đang dừng</span>
+          <span class="pill" id="autoRegLoopStats">Thành công: 0 · Thất bại: 0</span>
+          <span class="sp"></span>
+          <button type="button" class="btn sm" id="autoRegLoopStartBtn">▶ Bắt đầu</button>
+          <button type="button" class="btn sm danger" id="autoRegLoopStopBtn" disabled>■ Dừng</button>
+        </div>
+        <div class="auto-reg-cfg-row">
+          <span class="pill" id="autoRegAccountPill">Credits: —</span>
+          <select id="autoRegProvider" aria-label="Cổng SMS"></select>
+          <select id="autoRegPlatform" aria-label="Nền tảng tạo account">
+            <option value="web">Web (1 cr)</option>
+            <option value="mobile" selected>Mobile (1.5 cr)</option>
+          </select>
+          <label class="small mute nowrap" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+            <input type="checkbox" id="autoRegBackSo" checked> Back số
+          </label>
+          <button type="button" class="btn sm ghost" id="autoRegRefreshBtn" title="Cập nhật Credits & cổng SMS">↻</button>
+        </div>
+        <div class="auto-reg-sms-grid">
+          <div class="auto-reg-sms-row">
+            <label class="small mute nowrap" for="autoRegVubelApiKey">Key Vubel:</label>
+            <input id="autoRegVubelApiKey" type="text" class="mono small" placeholder="vubel_xxx…" autocomplete="off" spellcheck="false">
+            <label class="small mute nowrap" for="autoRegVubelWebToken">Web Token:</label>
+            <input id="autoRegVubelWebToken" type="password" class="mono small" placeholder="vubel_token từ dodanhvu.net (tùy chọn)…" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="auto-reg-sms-row">
+            <label class="small mute nowrap" for="autoRegNganmiuKey1">Key Nganmiu 1:</label>
+            <input id="autoRegNganmiuKey1" type="text" class="mono small" placeholder="Key SMS Nganmiu 1…" autocomplete="off" spellcheck="false">
+            <span class="pill" id="autoRegNganmiuBadge1">Dự phòng</span>
+          </div>
+          <div class="auto-reg-sms-row">
+            <label class="small mute nowrap" for="autoRegNganmiuKey2">Key Nganmiu 2:</label>
+            <input id="autoRegNganmiuKey2" type="text" class="mono small" placeholder="Key SMS Nganmiu 2…" autocomplete="off" spellcheck="false">
+            <span class="pill" id="autoRegNganmiuBadge2">Dự phòng</span>
+          </div>
+          <div class="auto-reg-sms-actions">
+            <span class="small mute" id="autoRegNganmiuHint">Tự đổi key khi lỗi hoặc quá 10 phiên thuê SIM</span>
+            <span class="sp"></span>
+            <button type="button" class="btn sm ghost" id="autoRegNganmiuSwitchBtn">⇄ Đổi key</button>
+            <button type="button" class="btn sm ghost" id="autoRegNganmiuSaveBtn">Lưu cấu hình</button>
+          </div>
+        </div>
+        <div class="auto-reg-results scroller" id="autoRegLoopResults">
+          <div class="small mute">Bấm "Bắt đầu" để tự động tạo account luân phiên giữa các máy (vẫn chạy khi đóng web).</div>
+        </div>
+      </section>
+    </div>
 
     <!-- Danh sách Proxy xoay dạng bảng -->
     <section class="card" id="rotCard">
@@ -266,6 +291,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=57"></script>
+  <script src="/app.js?v=58"></script>
 </body>
 </html>
