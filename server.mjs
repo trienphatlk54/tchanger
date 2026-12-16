@@ -2718,18 +2718,36 @@ const server = http.createServer(async (req, res) => {
       const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
       if (!sheetId) return sendJson(res, 400, { ok: false, msg: 'Chưa có Google Sheet để đồng bộ' });
 
-      const allItems = [];
-      const seenU = new Set();
+      const byUserMap = new Map();
+      const extraItems = [];
       for (const list of Object.values(regStore.historyBySlot || {})) {
         if (!Array.isArray(list)) continue;
         for (const it of list) {
           if (!it?.data) continue;
           const u = String(it.data.username || '').trim().toLowerCase();
-          if (u && seenU.has(u)) continue;
-          if (u) seenU.add(u);
-          allItems.push(it);
+          if (!u) {
+            extraItems.push(it);
+            continue;
+          }
+          const prev = byUserMap.get(u);
+          if (!prev) {
+            byUserMap.set(u, { ...it });
+          } else {
+            byUserMap.set(u, {
+              ...prev,
+              ...it,
+              sentUser: Boolean(prev.sentUser || it.sentUser),
+              sentPass: Boolean(prev.sentPass || it.sentPass),
+              cancelF02: Boolean(prev.cancelF02 || it.cancelF02),
+              cancelF02Text: it.cancelF02Text || prev.cancelF02Text || '',
+              doneAt: Number(prev.doneAt || it.doneAt) || undefined,
+              doneTimeStr: it.doneTimeStr || prev.doneTimeStr || '',
+              deviceInfo: it.deviceInfo || prev.deviceInfo || null,
+            });
+          }
         }
       }
+      const allItems = [...byUserMap.values(), ...extraItems];
 
       const webhookUrl = getSheetWebhookUrl();
       if (webhookUrl) {
@@ -2758,7 +2776,7 @@ const server = http.createServer(async (req, res) => {
           if (!r.ok || j.ok === false) {
             return sendJson(res, 400, { ok: false, msg: j.msg || j.error || `Webhook HTTP ${r.status}` });
           }
-          return sendJson(res, 200, { ok: true, updated: j.updated ?? itemsPayload.length, msg: `Đã đồng bộ ${j.updated ?? itemsPayload.length} dòng (cột E, F, G) tới Sheet (${sheetTab})` });
+          return sendJson(res, 200, { ok: true, updated: j.updated ?? itemsPayload.length, msg: `Đã đồng bộ ${j.updated ?? itemsPayload.length} dòng (cột E, F, G, H) tới Sheet (${sheetTab})` });
         } catch (e) {
           return sendJson(res, 400, { ok: false, msg: e.message || 'Lỗi gửi Webhook Google Sheet' });
         }

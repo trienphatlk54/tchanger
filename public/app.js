@@ -2307,6 +2307,13 @@ async function loadAppSettings() {
       } else if (appState.addressText) {
         post('/api/app-settings', { addressText: appState.addressText }).catch(() => {});
       }
+      let locWebhook = '';
+      try { locWebhook = localStorage.getItem('tc-sheet-webhook-url') || ''; } catch {}
+      if (j.sheetWebhookUrl) {
+        try { localStorage.setItem('tc-sheet-webhook-url', j.sheetWebhookUrl); } catch {}
+      } else if (locWebhook) {
+        post('/api/app-settings', { sheetWebhookUrl: locWebhook }).catch(() => {});
+      }
       const vBox = $('globalVoucherBox');
       if (vBox) {
         let locHasKey = false;

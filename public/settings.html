@@ -133,11 +133,23 @@
           updateAddrCount();
           const swInp = document.getElementById('sheetWebhookInput');
           const swPill = document.getElementById('sheetWebhookPill');
-          if (swInp && typeof j.sheetWebhookUrl === 'string') {
-            swInp.value = j.sheetWebhookUrl;
+          let locSw = '';
+          try { locSw = localStorage.getItem('tc-sheet-webhook-url') || ''; } catch {}
+          const effectiveSw = String(j.sheetWebhookUrl || locSw || '').trim();
+          if (j.sheetWebhookUrl) {
+            try { localStorage.setItem('tc-sheet-webhook-url', j.sheetWebhookUrl); } catch {}
+          } else if (locSw) {
+            fetch('/api/app-settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sheetWebhookUrl: locSw }),
+            }).catch(() => {});
+          }
+          if (swInp) {
+            swInp.value = effectiveSw;
             if (swPill) {
-              swPill.textContent = j.sheetWebhookUrl ? 'Đã cấu hình' : 'Chưa cấu hình';
-              swPill.className = 'pill ' + (j.sheetWebhookUrl ? 'ok' : '');
+              swPill.textContent = effectiveSw ? 'Đã cấu hình' : 'Chưa cấu hình';
+              swPill.className = 'pill ' + (effectiveSw ? 'ok' : '');
             }
           }
         }
@@ -162,11 +174,23 @@
           updateAddrCount();
           const swInp = document.getElementById('sheetWebhookInput');
           const swPill = document.getElementById('sheetWebhookPill');
-          if (swInp && typeof j.sheetWebhookUrl === 'string') {
-            swInp.value = j.sheetWebhookUrl;
+          let locSw = '';
+          try { locSw = localStorage.getItem('tc-sheet-webhook-url') || ''; } catch {}
+          const effectiveSw = String(j.sheetWebhookUrl || locSw || '').trim();
+          if (j.sheetWebhookUrl) {
+            try { localStorage.setItem('tc-sheet-webhook-url', j.sheetWebhookUrl); } catch {}
+          } else if (locSw) {
+            fetch('/api/app-settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sheetWebhookUrl: locSw }),
+            }).catch(() => {});
+          }
+          if (swInp) {
+            swInp.value = effectiveSw;
             if (swPill) {
-              swPill.textContent = j.sheetWebhookUrl ? 'Đã cấu hình' : 'Chưa cấu hình';
-              swPill.className = 'pill ' + (j.sheetWebhookUrl ? 'ok' : '');
+              swPill.textContent = effectiveSw ? 'Đã cấu hình' : 'Chưa cấu hình';
+              swPill.className = 'pill ' + (effectiveSw ? 'ok' : '');
             }
           }
         }
@@ -347,6 +371,7 @@
       swSaveBtn.disabled = true;
       swStatusEl.textContent = 'Đang lưu…';
       swStatusEl.style.color = 'var(--muted)';
+      try { localStorage.setItem('tc-sheet-webhook-url', sheetWebhookUrl); } catch {}
       try {
         const r = await fetch('/api/app-settings', {
           method: 'POST',
