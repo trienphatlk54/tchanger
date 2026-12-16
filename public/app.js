@@ -3044,11 +3044,13 @@ function copyRegVal(label, val) {
 
 function findCentralItem(itemId) {
   if (!itemId) return null;
+  const pf = (appState.poolRegHistory || []).find((x) => x && x.id === itemId);
+  if (pf) return pf;
   for (const s of appState.slots.values()) {
-    const f = (s.regHistory || []).find((x) => x.id === itemId);
+    const f = (s.regHistory || []).find((x) => x && x.id === itemId);
     if (f) return f;
   }
-  return null;
+  return getCentralRegHistory().find((x) => x && x.id === itemId) || null;
 }
 
 function getCentralRegHistory() {
@@ -3168,7 +3170,7 @@ function selectNextUnusedRegAccount(slot) {
     }
   }
   const unused = getCentralRegHistory()
-    .filter((it) => !(it.sentUser && it.sentPass))
+    .filter((it) => !(it.sentUser && it.sentPass) && !it.cancelF02)
     .sort((a, b) => regItemTimeMs(b) - regItemTimeMs(a));
   if (!unused.length) {
     toast(`[${slot.label}] Không còn acc chưa làm`, true);
