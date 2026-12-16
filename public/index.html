@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 3 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=50">
+  <link rel="stylesheet" href="/app.css?v=51">
 </head>
 <body>
   <header class="topbar">
@@ -74,6 +74,10 @@
           <span class="pill" id="autoRegLoopStats">Thành công: 0 · Thất bại: 0</span>
           <span class="sp"></span>
           <button type="button" class="btn sm" id="autoRegLoopStartBtn">▶ Bắt đầu</button>
+          <div class="auto-reg-loading-bar" id="autoRegLoopLoader" hidden role="status" aria-live="polite" title="Đang chạy Auto tạo Account">
+            <span class="auto-reg-loading-track"><span class="auto-reg-loading-fill"></span></span>
+            <span class="auto-reg-loading-txt" id="autoRegLoopLoaderTxt">Đang chạy…</span>
+          </div>
           <button type="button" class="btn sm danger" id="autoRegLoopStopBtn" disabled>■ Dừng</button>
         </div>
         <div class="auto-reg-cfg-row">
@@ -268,6 +272,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=67"></script>
+  <script src="/app.js?v=68"></script>
 </body>
 </html>

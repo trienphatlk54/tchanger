@@ -4565,6 +4565,8 @@ function renderAutoRegLoop() {
   const pill = $('autoRegLoopPill');
   const stats = $('autoRegLoopStats');
   const startBtn = $('autoRegLoopStartBtn');
+  const loader = $('autoRegLoopLoader');
+  const loaderTxt = $('autoRegLoopLoaderTxt');
   const stopBtn = $('autoRegLoopStopBtn');
   const resBox = $('autoRegLoopResults');
 
@@ -4584,8 +4586,18 @@ function renderAutoRegLoop() {
   if (stats) {
     stats.textContent = `Thành công: ${st.okCount || 0} · Thất bại: ${st.failCount || 0}`;
   }
-  if (startBtn) startBtn.disabled = Boolean(st.running);
-  if (stopBtn) stopBtn.disabled = !st.running;
+  const isRunning = Boolean(st.running);
+  if (startBtn) {
+    startBtn.disabled = isRunning;
+    startBtn.hidden = isRunning;
+  }
+  if (loader) {
+    loader.hidden = !isRunning;
+    if (loaderTxt && isRunning) {
+      loaderTxt.textContent = st.currentSlotLabel ? `Đang chạy · ${st.currentSlotLabel}` : 'Đang chạy…';
+    }
+  }
+  if (stopBtn) stopBtn.disabled = !isRunning;
 
   if (resBox) {
     const logs = (st.logs || []).slice(0, 6);
@@ -4698,12 +4710,24 @@ async function startAutoRegLoop() {
     providersBySlot[s.key] = provider;
     backSoBySlot[s.key] = allowBackSo;
   }
+  const startBtn = $('autoRegLoopStartBtn');
+  const loader = $('autoRegLoopLoader');
+  const loaderTxt = $('autoRegLoopLoaderTxt');
+  if (startBtn) {
+    startBtn.disabled = true;
+    startBtn.hidden = true;
+  }
+  if (loader) {
+    loader.hidden = false;
+    if (loaderTxt) loaderTxt.textContent = 'Đang khởi động…';
+  }
   try {
     const j = await post('/api/reg-acc/auto-loop/start', { provider, platform, allowBackSo, providersBySlot, backSoBySlot });
     applyAutoLoopPayload(j);
     scheduleAutoLoopPoll();
     toast(`Đã bật Auto tạo Account (${provider} · ${platform === 'web' ? 'Web' : 'Mobile'})`);
   } catch (e) {
+    renderAutoRegLoop();
     toast(e.message || 'Không bật được Auto tạo Account', true);
   }
 }
