@@ -3552,6 +3552,9 @@ function renderCentralAccountTable() {
       sendRegValToPhone(target, lbl, val, field, item.id);
     });
   }
+  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5, null, () => {
+    box.scrollTop = 0;
+  });
 }
 
 function renderRegHistory(slot) {
