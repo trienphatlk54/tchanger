@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Điều khiển 3 máy song song</title>
-  <link rel="stylesheet" href="/app.css?v=47">
+  <link rel="stylesheet" href="/app.css?v=48">
 </head>
 <body>
   <header class="topbar">
@@ -86,30 +86,6 @@
             <input type="checkbox" id="autoRegBackSo" checked> Back số
           </label>
           <button type="button" class="btn sm ghost" id="autoRegRefreshBtn" title="Cập nhật Credits & cổng SMS">↻</button>
-        </div>
-        <div class="auto-reg-sms-grid">
-          <div class="auto-reg-sms-row">
-            <label class="small mute nowrap" for="autoRegVubelApiKey">Key Vubel:</label>
-            <input id="autoRegVubelApiKey" type="text" class="mono small" placeholder="vubel_xxx…" autocomplete="off" spellcheck="false">
-            <label class="small mute nowrap" for="autoRegVubelWebToken">Web Token:</label>
-            <input id="autoRegVubelWebToken" type="password" class="mono small" placeholder="vubel_token từ dodanhvu.net (tùy chọn)…" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="auto-reg-sms-row">
-            <label class="small mute nowrap" for="autoRegNganmiuKey1">Key Nganmiu 1:</label>
-            <input id="autoRegNganmiuKey1" type="text" class="mono small" placeholder="Key SMS Nganmiu 1…" autocomplete="off" spellcheck="false">
-            <span class="pill" id="autoRegNganmiuBadge1">Dự phòng</span>
-          </div>
-          <div class="auto-reg-sms-row">
-            <label class="small mute nowrap" for="autoRegNganmiuKey2">Key Nganmiu 2:</label>
-            <input id="autoRegNganmiuKey2" type="text" class="mono small" placeholder="Key SMS Nganmiu 2…" autocomplete="off" spellcheck="false">
-            <span class="pill" id="autoRegNganmiuBadge2">Dự phòng</span>
-          </div>
-          <div class="auto-reg-sms-actions">
-            <span class="small mute" id="autoRegNganmiuHint">Tự đổi key khi lỗi hoặc quá 10 phiên thuê SIM</span>
-            <span class="sp"></span>
-            <button type="button" class="btn sm ghost" id="autoRegNganmiuSwitchBtn">⇄ Đổi key</button>
-            <button type="button" class="btn sm ghost" id="autoRegNganmiuSaveBtn">Lưu cấu hình</button>
-          </div>
         </div>
         <div class="auto-reg-results scroller" id="autoRegLoopResults">
           <div class="small mute">Bấm "Bắt đầu" để tự động tạo account luân phiên giữa các máy (vẫn chạy khi đóng web).</div>
@@ -291,6 +267,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=63"></script>
+  <script src="/app.js?v=64"></script>
 </body>
 </html>

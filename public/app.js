@@ -2386,7 +2386,7 @@ window.addEventListener('resize', () => {
       else fitRowsScrollWrap(wrap, qTbody, null, 5);
     }
     const cBox = $('centralAccBox');
-    fitRowsScrollWrap(cBox, cBox?.querySelector('tbody'), cBox?.querySelector('thead'), 5);
+    fitRowsScrollWrap(cBox, cBox?.querySelector('tbody'), cBox?.querySelector('thead'), 7);
   }, 120);
 });
 
@@ -3571,7 +3571,7 @@ function renderCentralAccountTable() {
       sendRegValToPhone(target, lbl, val, field, item.id);
     });
   }
-  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 5, null, () => {
+  fitRowsScrollWrap(box, box.querySelector('tbody'), box.querySelector('thead'), 7, null, () => {
     box.scrollTop = 0;
   });
 }
@@ -4490,7 +4490,7 @@ function renderAutoRegLoop() {
   if (stopBtn) stopBtn.disabled = !st.running;
 
   if (resBox) {
-    const logs = st.logs || [];
+    const logs = (st.logs || []).slice(0, 6);
     if (!logs.length) {
       resBox.innerHTML = '<div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy (vẫn chạy khi đóng trang web).</div>';
     } else {
