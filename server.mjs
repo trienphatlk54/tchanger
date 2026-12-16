@@ -148,6 +148,7 @@ try {
             vubelWebToken: String(raw.settings.vubelWebToken || '').trim(),
             vubelApiKey: String(raw.settings.vubelApiKey || '').trim(),
             globalVoucher: String(raw.settings.globalVoucher || ''),
+            sheetWebhookUrl: String(raw.settings.sheetWebhookUrl || '').trim(),
           };
         }
       } else {
@@ -1673,6 +1674,16 @@ function colIndexToA1(idx) {
   return out;
 }
 
+function getSheetWebhookUrl() {
+  return String(regStore.settings?.sheetWebhookUrl || GOOGLE_SHEET_WEBHOOK_URL || '').trim();
+}
+
+function formatMachineLabel(item = {}) {
+  const di = item?.deviceInfo;
+  if (!di || typeof di !== 'object') return '';
+  return [di.label, di.model, di.serial].filter(Boolean).join(' · ');
+}
+
 async function syncSpcStToGoogleSheet(opts = {}) {
   const spcSt = String(opts.spc_st || '').trim();
   if (!spcSt) return { saved: false, reason: 'empty_spc_st' };
@@ -1682,10 +1693,11 @@ async function syncSpcStToGoogleSheet(opts = {}) {
   const password = String(opts.password || '').trim();
   const accountLine = String(opts.accountLine || '').trim();
   const timeCreated = String(opts.timeCreated || '').trim();
+  const webhookUrl = getSheetWebhookUrl();
 
-  if (GOOGLE_SHEET_WEBHOOK_URL) {
+  if (webhookUrl) {
     try {
-      const r = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+      const r = await fetch(webhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1729,7 +1741,7 @@ async function syncSpcStToGoogleSheet(opts = {}) {
       const headers = Array.isArray(values[0]) ? [...values[0]] : [];
       let colIdx = headers.findIndex((h) => String(h || '').trim().toUpperCase() === 'SPC_ST');
       if (colIdx === -1) {
-        colIdx = Math.max(6, headers.length);
+        colIdx = Math.max(7, headers.length);
         const colLetter = colIndexToA1(colIdx);
         await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}1`)}?valueInputOption=RAW`, {
           method: 'PUT',
@@ -1837,13 +1849,15 @@ async function syncDoneToGoogleSheet(item = {}) {
   const accountLine = String(d.accountLine || '').trim();
   if (!username && !phone && !accountLine) return { saved: false, reason: 'empty_account' };
   const doneTimeStr = String(item.doneTimeStr || formatVnDateTime(item.doneAt || Date.now())).trim();
+  const machineStr = formatMachineLabel(item);
 
   const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
   if (!sheetId) return { saved: false, reason: 'no_sheet' };
 
-  if (GOOGLE_SHEET_WEBHOOK_URL) {
+  const webhookUrl = getSheetWebhookUrl();
+  if (webhookUrl) {
     try {
-      const r = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+      const r = await fetch(webhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1856,6 +1870,9 @@ async function syncDoneToGoogleSheet(item = {}) {
           timeColumnIndex: 5,
           timeColumnLetter: 'F',
           timeValue: doneTimeStr,
+          machineColumnIndex: 6,
+          machineColumnLetter: 'G',
+          machineValue: machineStr,
           phone,
           username,
           password,
@@ -1867,7 +1884,7 @@ async function syncDoneToGoogleSheet(item = {}) {
       if (!r.ok || j.ok === false) {
         return { saved: false, reason: 'webhook_error', msg: j.msg || j.error || `Webhook HTTP ${r.status}` };
       }
-      return { saved: true, via: 'webhook', column: 'E:F', row: j.row || null };
+      return { saved: true, via: 'webhook', column: 'E:G', row: j.row || null };
     } catch (e) {
       return { saved: false, reason: 'webhook_error', msg: e.message };
     }
@@ -1903,17 +1920,17 @@ async function syncDoneToGoogleSheet(item = {}) {
       if (matchRowNum <= 0) {
         return { saved: false, reason: 'row_not_found' };
       }
-      const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!E${matchRowNum}:F${matchRowNum}`)}?valueInputOption=RAW`, {
+      const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!E${matchRowNum}:G${matchRowNum}`)}?valueInputOption=RAW`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ values: [['DONE', doneTimeStr]] }),
+        body: JSON.stringify({ values: [['DONE', doneTimeStr, machineStr]] }),
         signal: AbortSignal.timeout(15000),
       });
       if (!putRes.ok) {
         const pj = await putRes.json().catch(() => ({}));
         return { saved: false, reason: 'sheets_api_error', msg: pj.error?.message || `Sheets PUT HTTP ${putRes.status}` };
       }
-      return { saved: true, via: 'sheets_api', column: 'E:F', row: matchRowNum };
+      return { saved: true, via: 'sheets_api', column: 'E:G', row: matchRowNum };
     } catch (e) {
       return { saved: false, reason: 'sheets_api_error', msg: e.message };
     }
@@ -2164,6 +2181,7 @@ const server = http.createServer(async (req, res) => {
         addressText: String(st.addressText || ''),
         vouchersBySlot: st.vouchersBySlot || {},
         globalVoucher: String(st.globalVoucher ?? fallbackVoucher ?? ''),
+        sheetWebhookUrl: String(st.sheetWebhookUrl || ''),
       });
     }
 
@@ -2184,6 +2202,9 @@ const server = http.createServer(async (req, res) => {
       if ('globalVoucher' in body) {
         regStore.settings.globalVoucher = String(body.globalVoucher || '').slice(0, 2000);
       }
+      if ('sheetWebhookUrl' in body) {
+        regStore.settings.sheetWebhookUrl = String(body.sheetWebhookUrl || '').trim().slice(0, 1000);
+      }
       if (body.voucherSlotKey && ('voucherValue' in body)) {
         const sk = String(body.voucherSlotKey).trim().slice(0, 32);
         if (sk) {
@@ -2198,6 +2219,7 @@ const server = http.createServer(async (req, res) => {
         addressText: regStore.settings.addressText || '',
         vouchersBySlot: regStore.settings.vouchersBySlot || {},
         globalVoucher: String(regStore.settings.globalVoucher || ''),
+        sheetWebhookUrl: String(regStore.settings.sheetWebhookUrl || ''),
       });
     }
 
@@ -2299,20 +2321,23 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      if (GOOGLE_SHEET_WEBHOOK_URL) {
+      const webhookUrl = getSheetWebhookUrl();
+      if (webhookUrl) {
         try {
           const itemsPayload = allItems.map((it) => {
             const done = Boolean(it.sentUser && it.sentPass);
             const doneTimeStr = done ? String(it.doneTimeStr || formatVnDateTime(it.doneAt || it.updatedAt || Date.now())).trim() : '';
+            const machineStr = formatMachineLabel(it);
             return {
               username: String(it.data?.username || '').trim(),
               phone: String(it.data?.phone || '').trim(),
               accountLine: String(it.data?.accountLine || '').trim(),
               status: done ? 'DONE' : '',
               doneTimeStr,
+              machineStr,
             };
           });
-          const r = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+          const r = await fetch(webhookUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ action: 'sync_done_batch', sheetId, sheetTab, items: itemsPayload }),
@@ -2322,7 +2347,7 @@ const server = http.createServer(async (req, res) => {
           if (!r.ok || j.ok === false) {
             return sendJson(res, 400, { ok: false, msg: j.msg || j.error || `Webhook HTTP ${r.status}` });
           }
-          return sendJson(res, 200, { ok: true, updated: j.updated ?? itemsPayload.length, msg: `Đã đồng bộ ${j.updated ?? itemsPayload.length} dòng tới Sheet (${sheetTab})` });
+          return sendJson(res, 200, { ok: true, updated: j.updated ?? itemsPayload.length, msg: `Đã đồng bộ ${j.updated ?? itemsPayload.length} dòng (cột E, F, G) tới Sheet (${sheetTab})` });
         } catch (e) {
           return sendJson(res, 400, { ok: false, msg: e.message || 'Lỗi gửi Webhook Google Sheet' });
         }
@@ -2332,7 +2357,8 @@ const server = http.createServer(async (req, res) => {
       if (!sa) {
         return sendJson(res, 400, {
           ok: false,
-          msg: 'Chưa cấu hình GOOGLE_SERVICE_ACCOUNT_JSON (quyền Editor trên Sheet) hoặc GOOGLE_SHEET_WEBHOOK_URL để ghi lên Google Sheet.',
+          needsWebhook: true,
+          msg: 'Chưa cấu hình Google Sheet Webhook (Apps Script) trong Setting hoặc GOOGLE_SERVICE_ACCOUNT_JSON để ghi cột E, F, G lên Sheet.',
         });
       }
 
@@ -2378,12 +2404,14 @@ const server = http.createServer(async (req, res) => {
           const done = Boolean(matched.sentUser && matched.sentPass);
           const nextE = done ? 'DONE' : '';
           const nextF = done ? String(matched.doneTimeStr || formatVnDateTime(matched.doneAt || matched.updatedAt || Date.now())).trim() : '';
+          const nextG = formatMachineLabel(matched);
           const curE = String(row[4] || '').trim();
           const curF = String(row[5] || '').trim();
-          if (curE !== nextE || curF !== nextF) {
+          const curG = String(row[6] || '').trim();
+          if (curE !== nextE || curF !== nextF || (nextG && curG !== nextG)) {
             dataUpdates.push({
-              range: `${sheetTab}!E${i + 1}:F${i + 1}`,
-              values: [[nextE, nextF]],
+              range: `${sheetTab}!E${i + 1}:G${i + 1}`,
+              values: [[nextE, nextF, nextG || curG]],
             });
           }
         }
@@ -2404,8 +2432,8 @@ const server = http.createServer(async (req, res) => {
           ok: true,
           updated: dataUpdates.length,
           msg: dataUpdates.length
-            ? `Đã đồng bộ ${dataUpdates.length} dòng (cột E & F) lên Sheet (${sheetTab})`
-            : `Dữ liệu cột E & F trên Sheet (${sheetTab}) đã khớp`,
+            ? `Đã đồng bộ ${dataUpdates.length} dòng (cột E, F & G) lên Sheet (${sheetTab})`
+            : `Dữ liệu cột E, F & G trên Sheet (${sheetTab}) đã khớp`,
         });
       } catch (e) {
         return sendJson(res, 400, { ok: false, msg: e.message || 'Lỗi đồng bộ Google Sheet' });
@@ -2523,6 +2551,7 @@ const server = http.createServer(async (req, res) => {
         const colE = String(cols[4] || '').trim().toUpperCase();
         const isSheetDone = colE === 'DONE';
         const doneTimeStr = String(cols[5] || '').trim();
+        const colG = String(cols[6] || '').trim();
         const uKey = username.toLowerCase();
         const existing = existingByUser.get(uKey);
         if (existing) {
@@ -2535,6 +2564,9 @@ const server = http.createServer(async (req, res) => {
             updatedDone++;
           } else if (doneTimeStr && !existing.doneTimeStr) {
             existing.doneTimeStr = doneTimeStr;
+          }
+          if (colG && !existing.deviceInfo) {
+            existing.deviceInfo = { label: colG };
           }
           continue;
         }
@@ -2560,6 +2592,7 @@ const server = http.createServer(async (req, res) => {
             added.doneAt = added.doneAt || Date.now();
           }
           if (doneTimeStr) added.doneTimeStr = doneTimeStr;
+          if (colG) added.deviceInfo = { label: colG };
         }
         imported++;
       }

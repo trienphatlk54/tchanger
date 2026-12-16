@@ -10,7 +10,7 @@
     } catch (e) {}
   </script>
   <title>TrienChanger — Setting</title>
-  <link rel="stylesheet" href="/app.css?v=48">
+  <link rel="stylesheet" href="/app.css?v=50">
 </head>
 <body>
   <header class="topbar">
@@ -78,6 +78,25 @@
       </div>
       <div class="small" id="saveKeyStatus"></div>
     </section>
+
+    <section class="card" id="sheetWebhookArea" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card-head">
+        <h2>Đồng bộ ngược Google Sheet (Cột E, F, G)</h2>
+        <span class="pill" id="sheetWebhookPill">Chưa cấu hình</span>
+      </div>
+      <div class="small" style="color:var(--muted);">
+        Để ghi ngược <strong>DONE</strong> (cột E), <strong>Time Đặt</strong> (cột F), <strong>Máy đặt</strong> (cột G) và <strong>SPC_ST</strong> về Google Sheet, dán URL Web App của Google Apps Script vào ô dưới (hoặc cấu hình biến môi trường <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> trên Railway).
+      </div>
+      <label class="field-group" style="display:flex;flex-direction:column;gap:4px;">
+        <span class="small" style="font-weight:600;">Google Sheet Webhook URL (Apps Script Web App)</span>
+        <input type="text" id="sheetWebhookInput" placeholder="https://script.google.com/macros/s/.../exec" style="width:100%;" autocomplete="off">
+      </label>
+      <div class="row-actions" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <button type="button" class="btn sm ghost" id="copyAppsScriptBtn">📋 Copy mã Apps Script</button>
+        <button type="button" class="btn sm" id="saveSheetWebhookBtn">💾 Lưu Webhook URL</button>
+      </div>
+      <div class="small" id="saveSheetWebhookStatus"></div>
+    </section>
   </main>
 
   <div role="region" aria-label="Thông báo" class="toast-region" id="toastRegion"></div>
@@ -112,6 +131,15 @@
         if (localVal) {
           inp.value = localVal;
           updateAddrCount();
+          const swInp = document.getElementById('sheetWebhookInput');
+          const swPill = document.getElementById('sheetWebhookPill');
+          if (swInp && typeof j.sheetWebhookUrl === 'string') {
+            swInp.value = j.sheetWebhookUrl;
+            if (swPill) {
+              swPill.textContent = j.sheetWebhookUrl ? 'Đã cấu hình' : 'Chưa cấu hình';
+              swPill.className = 'pill ' + (j.sheetWebhookUrl ? 'ok' : '');
+            }
+          }
         }
       } catch {}
       try {
@@ -132,6 +160,15 @@
             }).catch(() => {});
           }
           updateAddrCount();
+          const swInp = document.getElementById('sheetWebhookInput');
+          const swPill = document.getElementById('sheetWebhookPill');
+          if (swInp && typeof j.sheetWebhookUrl === 'string') {
+            swInp.value = j.sheetWebhookUrl;
+            if (swPill) {
+              swPill.textContent = j.sheetWebhookUrl ? 'Đã cấu hình' : 'Chưa cấu hình';
+              swPill.className = 'pill ' + (j.sheetWebhookUrl ? 'ok' : '');
+            }
+          }
         }
       } catch (e) {
         statusEl.textContent = `Không tải được từ server: ${e.message}`;
@@ -298,6 +335,113 @@
     keySaveBtn?.addEventListener('click', () => saveKeySettings());
     keySwitchBtn?.addEventListener('click', () => saveKeySettings({ activeIdx: 1 - curActiveIdx, resetCount: true }));
     loadKeySettings();
+
+    const swInput = document.getElementById('sheetWebhookInput');
+    const swSaveBtn = document.getElementById('saveSheetWebhookBtn');
+    const swCopyBtn = document.getElementById('copyAppsScriptBtn');
+    const swStatusEl = document.getElementById('saveSheetWebhookStatus');
+    const swPillEl = document.getElementById('sheetWebhookPill');
+
+    swSaveBtn?.addEventListener('click', async () => {
+      const sheetWebhookUrl = String(swInput?.value || '').trim();
+      swSaveBtn.disabled = true;
+      swStatusEl.textContent = 'Đang lưu…';
+      swStatusEl.style.color = 'var(--muted)';
+      try {
+        const r = await fetch('/api/app-settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sheetWebhookUrl }),
+        });
+        if (r.status === 401) { location.href = '/login'; return; }
+        const j = await r.json();
+        if (!r.ok || !j.ok) throw new Error(j.msg || `HTTP ${r.status}`);
+        if (swPillEl) {
+          swPillEl.textContent = j.sheetWebhookUrl ? 'Đã cấu hình' : 'Chưa cấu hình';
+          swPillEl.className = 'pill ' + (j.sheetWebhookUrl ? 'ok' : '');
+        }
+        swStatusEl.textContent = j.sheetWebhookUrl ? '✔ Đã lưu Google Sheet Webhook URL!' : '✔ Đã xóa Google Sheet Webhook URL.';
+        swStatusEl.style.color = 'var(--ok)';
+      } catch (e) {
+        swStatusEl.textContent = `✖ ${e.message || 'Không lưu được Webhook URL'}`;
+        swStatusEl.style.color = 'var(--bad)';
+      } finally {
+        swSaveBtn.disabled = false;
+      }
+    });
+
+    swCopyBtn?.addEventListener('click', async () => {
+      const code = `function doPost(e) {
+  var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  var ss = SpreadsheetApp.openById(body.sheetId || '1US5tDCdrkLLzoPAPWfxqPu2stmLR2IsnC7arZT-8llo');
+  var sh = body.sheetTab ? ss.getSheetByName(body.sheetTab) : ss.getSheets()[0];
+  if (!sh) sh = ss.getSheets()[0];
+  var values = sh.getDataRange().getValues();
+
+  function findRow(u, p, line) {
+    var nu = String(u || '').trim().toLowerCase();
+    var np = String(p || '').trim();
+    var nl = String(line || '').trim().toLowerCase();
+    for (var i = 1; i < values.length; i++) {
+      var row = values[i].map(function (c) { return String(c || '').trim(); });
+      if (nu && row.some(function (c) { return c.toLowerCase() === nu; })) return i + 1;
+      if (np && row.some(function (c) { return c === np; })) return i + 1;
+      if (nl && row.some(function (c) { return c.toLowerCase() === nl; })) return i + 1;
+    }
+    return -1;
+  }
+
+  function writeStatus(rowNum, statusVal, timeVal, machineVal) {
+    if (statusVal !== undefined && statusVal !== null) sh.getRange(rowNum, 5).setValue(statusVal);
+    if (timeVal !== undefined && timeVal !== null) sh.getRange(rowNum, 6).setValue(timeVal);
+    if (machineVal !== undefined && machineVal !== null) sh.getRange(rowNum, 7).setValue(machineVal);
+  }
+
+  if (body.action === 'mark_done') {
+    var r = findRow(body.username, body.phone, body.accountLine);
+    if (r > 0) writeStatus(r, body.value || 'DONE', body.timeValue || '', body.machineValue || '');
+    return ContentService.createTextOutput(JSON.stringify({ ok: r > 0, row: r })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (body.action === 'sync_done_batch') {
+    var updated = 0;
+    var items = body.items || [];
+    for (var k = 0; k < items.length; k++) {
+      var it = items[k];
+      var r2 = findRow(it.username, it.phone, it.accountLine);
+      if (r2 > 0) {
+        writeStatus(r2, it.status || 'DONE', it.doneTimeStr || '', it.machineStr || '');
+        updated++;
+      }
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, updated: updated })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (body.action === 'save_spc_st') {
+    var r3 = findRow(body.username, body.phone, body.accountLine);
+    if (r3 > 0 && body.spc_st) {
+      var hdr = (values[0] || []).map(function (c) { return String(c || '').trim().toLowerCase(); });
+      var colIdx = hdr.indexOf('spc_st');
+      if (colIdx < 0) {
+        colIdx = Math.max(7, hdr.length);
+        sh.getRange(1, colIdx + 1).setValue('SPC_ST');
+      }
+      sh.getRange(r3, colIdx + 1).setValue(body.spc_st);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: r3 > 0, row: r3 })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return ContentService.createTextOutput(JSON.stringify({ ok: false, msg: 'Unknown action' })).setMimeType(ContentService.MimeType.JSON);
+}`;
+      try {
+        await navigator.clipboard.writeText(code);
+        swStatusEl.textContent = '✔ Đã copy mã Apps Script! Hãy dán vào Tiện ích mở rộng -> Apps Script trên Google Sheet và Triển khai (Web App, quyền Bất kỳ ai).';
+        swStatusEl.style.color = 'var(--ok)';
+      } catch {
+        swStatusEl.textContent = 'Không copy tự động được — vui lòng cấp quyền clipboard.';
+        swStatusEl.style.color = 'var(--bad)';
+      }
+    });
   </script>
 </body>
 </html>

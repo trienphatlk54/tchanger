@@ -380,6 +380,7 @@ class PhoneSlot {
               <button type="button" class="phone-gen-btn" id="${k}-floatVoucherBtn" data-float-voucher>Gửi voucher</button>
               <button type="button" class="phone-gen-btn" data-qgen="name">Tạo tên</button>
               <button type="button" class="phone-gen-btn" data-qgen="phone">Tạo SĐT</button>
+              <button type="button" class="phone-gen-btn" data-send-ward="1">Gửi phường</button>
               <button type="button" class="phone-gen-btn" data-qgen="addr">Tạo địa chỉ</button>
             </div>
           </div>
@@ -402,6 +403,7 @@ class PhoneSlot {
             <button type="button" class="btn sm soft" id="${k}-sideVoucherBtn" data-float-voucher>Gửi voucher</button>
             <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
             <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
+            <button type="button" class="btn sm soft" data-send-ward="1">Gửi phường</button>
             <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
           </div>
           <div class="phone-side-box" id="${k}-sideApproveBox" hidden>
@@ -660,6 +662,15 @@ class PhoneSlot {
         e.stopPropagation();
         if (Date.now() - justDraggedGenAt < 250) return;
         sendGeneratedToSlot(this, btn.dataset.qgen);
+      });
+    }
+    for (const btn of this.root.querySelectorAll('[data-send-ward]')) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (Date.now() - justDraggedGenAt < 250) return;
+        if (!this.P) { toast(`[${this.label}] Màn hình chưa kết nối`, true); return; }
+        this.P.pasteText('phường phú thạnh thành phố hồ chí minh');
+        toast(`[${this.label}] Đã gửi phường`);
       });
     }
     for (const btn of this.root.querySelectorAll('[data-float-reg]')) {
@@ -3487,14 +3498,7 @@ function renderCentralAccountTable() {
     return;
   }
 
-  const pickedById = new Map();
-  for (const s of appState.slots.values()) {
-    if (s.regSelectedId) {
-      const arr = pickedById.get(s.regSelectedId) || [];
-      arr.push(s.label.replace('Máy ', 'M'));
-      pickedById.set(s.regSelectedId, arr);
-    }
-  }
+  const slotList = Array.from(appState.slots.values());
 
   box.innerHTML = `
     <table class="reg-hist-tbl">
@@ -3514,8 +3518,7 @@ function renderCentralAccountTable() {
         ${list.map((it) => {
           const d = it.data || {};
           const done = Boolean(it.sentUser && it.sentPass);
-          const usingTags = pickedById.get(it.id) || [];
-          const picked = usingTags.length > 0;
+          const picked = slotList.some((s) => s.regSelectedId === it.id);
           const apiTime = regApiCreatedAt(it, d);
           const doneTimeDisplay = it.doneTimeStr
             ? dtShort(it.doneTimeStr)
@@ -3523,10 +3526,15 @@ function renderCentralAccountTable() {
           const devTxt = it.deviceInfo && (it.deviceInfo.label || it.deviceInfo.model || it.deviceInfo.serial)
             ? [it.deviceInfo.label, it.deviceInfo.model, it.deviceInfo.serial].filter(Boolean).join(' · ')
             : '—';
+          const slotPickHtml = slotList.map((s) => {
+            const isSel = s.regSelectedId === it.id;
+            const shortLbl = s.label.replace('Máy ', 'M');
+            return `<button type="button" class="btn xs ${isSel ? '' : 'soft'}" data-central-pick-slot="${esc(s.key)}" data-id="${esc(it.id)}" title="Chọn vào ${esc(s.label)}">${esc(shortLbl)}</button>`;
+          }).join('');
           return `
             <tr class="${done ? 'reg-row-done' : 'reg-row-todo'}${picked ? ' reg-row-picked' : ''}">
               <td>
-                <button type="button" class="btn xs ${picked ? '' : 'soft'}" data-central-pick="${esc(it.id)}">${picked ? `Using (${esc(usingTags.join(','))})` : 'Chọn'}</button>
+                <div class="central-pick-btns">${slotPickHtml}</div>
               </td>
               <td>
                 <label class="reg-st-badge ${done ? 'bad' : 'ok'}">
@@ -3555,11 +3563,12 @@ function renderCentralAccountTable() {
     });
   }
 
-  for (const btn of box.querySelectorAll('[data-central-pick]')) {
+  for (const btn of box.querySelectorAll('[data-central-pick-slot]')) {
     btn.addEventListener('click', () => {
-      const target = appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+      const target = appState.slots.get(btn.dataset.centralPickSlot);
       if (!target) return;
-      selectRegHistoryItem(target, btn.dataset.centralPick);
+      setFocusedSlot(target.key);
+      selectRegHistoryItem(target, btn.dataset.id);
       toast(`[${target.label}] Đã chọn acc`);
     });
   }

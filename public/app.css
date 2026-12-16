@@ -1477,6 +1477,15 @@ table.rot-table th, table.rot-table td {
 .central-acc-wrap table.reg-hist-tbl tbody td {
   padding: 4px 6px;
 }
+.central-pick-btns {
+  display: inline-flex;
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+.central-pick-btns .btn.xs {
+  padding: 2px 5px;
+  font-size: 9.5px;
+}
 .auto-reg-cfg-row {
   display: flex;
   align-items: center;
