@@ -60,8 +60,14 @@ const VUBEL_API_KEY = process.env.VUBEL_API_KEY || '';
 const VUBEL_WEB_TOKEN = (process.env.VUBEL_WEB_TOKEN || '').trim();
 const NGANMIU_KEY_1 = (process.env.NGANMIU_KEY_1 || '').trim();
 const NGANMIU_KEY_2 = (process.env.NGANMIU_KEY_2 || '').trim();
-const VUBEL_SHEET_URL = (process.env.VUBEL_SHEET_URL || 'https://docs.google.com/spreadsheets/d/1US5tDCdrkLLzoPAPWfxqPu2stmLR2IsnC7arZT-8llo/edit?gid=0#gid=0').trim();
-const VUBEL_SHEET_TAB = (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
+const _rawEnvSheetUrl = String(process.env.VUBEL_SHEET_URL || '').trim();
+const _isOldSheet = /1ivIv_PwOkEIxljvJ2qTSuUVnWf7_XNXV2mChmJWNhUU|1Fy38rFrx6T-9h_a7Jbz2P6Na63PJrKKuzSorWmL6KiY/.test(_rawEnvSheetUrl);
+const VUBEL_SHEET_URL = (!_rawEnvSheetUrl || _isOldSheet)
+  ? 'https://docs.google.com/spreadsheets/d/1US5tDCdrkLLzoPAPWfxqPu2stmLR2IsnC7arZT-8llo/edit?gid=0#gid=0'
+  : _rawEnvSheetUrl;
+const VUBEL_SHEET_TAB = (!_rawEnvSheetUrl || _isOldSheet)
+  ? 'Trang tính1'
+  : (process.env.VUBEL_SHEET_TAB || 'Trang tính1').trim();
 const GOOGLE_SHEET_WEBHOOK_URL = (process.env.GOOGLE_SHEET_WEBHOOK_URL || '').trim();
 const GOOGLE_SERVICE_ACCOUNT_JSON = (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
 const GOOGLE_SERVICE_ACCOUNT_FILE = (process.env.GOOGLE_SERVICE_ACCOUNT_FILE || '').trim();
@@ -2414,6 +2420,8 @@ const server = http.createServer(async (req, res) => {
       if (updatedDone) partsMsg.push(`cập nhật ${updatedDone} acc DONE`);
       return sendJson(res, 200, {
         ok: true,
+        sheetId,
+        sheetTab,
         imported,
         updatedDone,
         totalRows: Math.max(0, rows.length - 1),
@@ -2421,7 +2429,7 @@ const server = http.createServer(async (req, res) => {
         selectedBySlot: regStore.selectedBySlot,
         msg: partsMsg.length
           ? `Đã ${partsMsg.join(', ')} từ Sheet (${sheetTab})`
-          : `Không có tài khoản mới hoặc DONE mới từ Sheet (${sheetTab})`,
+          : `Sheet (${sheetTab}) hiện có ${Math.max(0, rows.length - 1)} dòng`,
       });
     }
 

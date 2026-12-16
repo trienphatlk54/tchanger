@@ -433,10 +433,9 @@ class PhoneSlot {
                     <button type="button" class="btn sm soft" id="${k}-qTxtBtn">Gửi chữ</button>
                   </div>
                 </div>
-                <div class="q-gen-row" id="${k}-qGenRow">
-                  <button type="button" class="btn sm soft" id="${k}-qGenNameBtn" data-qgen="name">Tạo tên</button>
-                  <button type="button" class="btn sm soft" id="${k}-qGenPhoneBtn" data-qgen="phone">Tạo SĐT</button>
-                  <button type="button" class="btn sm soft" id="${k}-qGenAddrBtn" data-qgen="addr">Tạo địa chỉ</button>
+                <div class="q-latest-log" id="${k}-qLatestLog" title="Nhật ký mới nhất">
+                  <span class="mute small">Nhật ký:</span>
+                  <span class="mono small" id="${k}-qLatestLogTxt">—</span>
                 </div>
                 <div class="q-box q-bk-box" id="${k}-qBkBox">
                   <div tabindex="0" role="region" aria-label="Danh sách backup ${esc(this.label)}" class="table-wrapper q-bk-wrap scroller">
@@ -447,9 +446,6 @@ class PhoneSlot {
                 </div>
                 <div class="matched-rot-area" id="${k}-qMatchedRot">
                   <span class="small mute">Đang quét proxy trùng user…</span>
-                </div>
-                <div class="q-log-wrap">
-                  <div class="logbox q-logbox scroller" id="${k}-qLog" tabindex="0" aria-label="Nhật ký tóm tắt ${esc(this.label)}"></div>
                 </div>
               </div>
             </div>
@@ -760,7 +756,16 @@ class PhoneSlot {
 
   logln(s, cls = '', ts = null) {
     this.appendLogBox(this.el('log'), s, cls, ts);
-    this.appendLogBox(this.el('qLog'), s, cls, ts);
+    const latestEl = this.el('qLatestLogTxt');
+    const wrapEl = this.el('qLatestLog');
+    if (latestEl) {
+      const d = ts ? new Date(ts) : new Date();
+      const tStr = Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('vi-VN', { hour12: false });
+      const txt = tStr ? `${tStr} · ${s}` : String(s || '—');
+      latestEl.textContent = txt;
+      latestEl.className = `mono small ${cls || ''}`.trim();
+      if (wrapEl) wrapEl.title = txt;
+    }
   }
 
   logsep() {
@@ -2965,7 +2970,7 @@ async function loadRegAccount(showToast = false) {
       try { localStorage.setItem('tc_reg_sheet_id', j.sheetId); } catch {}
     }
     syncNganmiuKeyInput(j);
-    if (j.sheetId && prevSheetId && prevSheetId !== j.sheetId) {
+    if (j.sheetId && prevSheetId !== j.sheetId) {
       for (const s of appState.slots.values()) {
         s.regHistory = [];
         s.regSelectedId = '';

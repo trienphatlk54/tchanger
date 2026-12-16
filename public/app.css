@@ -821,6 +821,26 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   }
 }
 
+.q-latest-log {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.q-latest-log > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.q-latest-log .ok { color: var(--ok); }
+.q-latest-log .bad { color: var(--bad); }
+
 .q-box {
   padding: 8px 10px;
   border: 1px solid var(--line);
