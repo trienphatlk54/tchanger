@@ -384,9 +384,14 @@
     var nl = String(line || '').trim().toLowerCase();
     for (var i = 1; i < values.length; i++) {
       var row = values[i].map(function (c) { return String(c || '').trim(); });
-      if (nu && row.some(function (c) { return c.toLowerCase() === nu; })) return i + 1;
-      if (np && row.some(function (c) { return c === np; })) return i + 1;
       if (nl && row.some(function (c) { return c.toLowerCase() === nl; })) return i + 1;
+      if (nu && row.some(function (c) {
+        var lc = c.toLowerCase();
+        return lc === nu || lc.indexOf('|' + nu + '|') >= 0 || lc.indexOf(nu + '|') === 0 || lc.indexOf('|' + nu) === lc.length - nu.length - 1;
+      })) return i + 1;
+      if (np && row.some(function (c) {
+        return c === np || c.indexOf('|' + np + '|') >= 0 || c.indexOf(np + '|') === 0;
+      })) return i + 1;
     }
     return -1;
   }
