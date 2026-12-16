@@ -1512,7 +1512,7 @@ class PhoneSlot {
     if (anchorRow) {
       scrollOverviewRowToMiddle(wrap, tbody, anchorRow, false);
     } else {
-      fitRowsScrollWrap(wrap, tbody, null, 3, null, () => {
+      fitRowsScrollWrap(wrap, tbody, null, 5, null, () => {
         if (wrap && this._overviewUserScrolled && prevScrollTop > 0) {
           wrap.scrollTop = prevScrollTop;
         }

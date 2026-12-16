@@ -2307,8 +2307,8 @@ const server = http.createServer(async (req, res) => {
         } catch {}
       }
       if (!rows.length) {
-        const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}`;
-        const r = await fetch(csvUrl, { signal: AbortSignal.timeout(15000) });
+        const csvUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&_ts=${Date.now()}`;
+        const r = await fetch(csvUrl, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
         const csv = await r.text();
         if (!r.ok || csv.trim().startsWith('<!')) {
           return sendJson(res, 400, {
@@ -2366,11 +2366,28 @@ const server = http.createServer(async (req, res) => {
       for (let i = 1; i < rows.length; i++) {
         const cols = rows[i] || [];
         const rawInfo = String(cols[0] || '').trim();
-        if (!rawInfo || !rawInfo.includes('|')) continue;
-        const parts = rawInfo.split('|');
-        const username = String(parts[1] || '').trim();
-        const phone = String(parts[2] || '').trim();
-        const password = String(parts[3] || '').trim();
+        if (!rawInfo) continue;
+        let username = '';
+        let phone = '';
+        let password = '';
+        if (rawInfo.includes('|')) {
+          const parts = rawInfo.split('|');
+          if (parts.length >= 4) {
+            username = String(parts[1] || '').trim();
+            phone = String(parts[2] || '').trim();
+            password = String(parts[3] || '').trim();
+          } else {
+            username = String(parts[0] || '').trim();
+            password = String(parts[1] || '').trim();
+            phone = String(parts[2] || '').trim();
+          }
+        } else if (rawInfo.includes(':')) {
+          const parts = rawInfo.split(':');
+          username = String(parts[0] || '').trim();
+          password = String(parts[1] || '').trim();
+        } else {
+          username = rawInfo;
+        }
         if (!username) continue;
         const colE = String(cols[4] || '').trim().toUpperCase();
         const isSheetDone = colE === 'DONE';
@@ -2392,7 +2409,8 @@ const server = http.createServer(async (req, res) => {
         }
         const spcCol = String(cols[1] || '').trim();
         const spcSt = spcCol && spcCol !== 'N/A' ? spcCol : '';
-        const timeCreated = String(cols[2] || parts[parts.length - 1] || '').trim();
+        const pipeParts = rawInfo.includes('|') ? rawInfo.split('|') : [];
+        const timeCreated = String(cols[2] || (pipeParts.length >= 4 ? pipeParts[pipeParts.length - 1] : '') || '').trim();
         const sk = slotKeys[rr % slotKeys.length];
         rr++;
         const added = addRegHistoryItem(sk, {

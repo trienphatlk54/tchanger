@@ -864,7 +864,7 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
 }
 
 .table-wrapper.q-bk-wrap {
-  max-block-size: 112px;
+  max-block-size: 170px;
 }
 
 .table-wrapper.q-bk-wrap table.bk:not(.rot-table) {
