@@ -2891,6 +2891,14 @@ function applyServerRegHistoryPayload(j) {
   const needPushSelected = {};
   let hasUnsyncedLocal = false;
 
+  const poolItems = [];
+  for (const [k, arr] of Object.entries(j.historyBySlot || {})) {
+    if (!appState.slots.has(k) && Array.isArray(arr)) {
+      poolItems.push(...arr);
+    }
+  }
+  appState.poolRegHistory = poolItems;
+
   for (const s of appState.slots.values()) {
     const srvList = Array.isArray(j.historyBySlot?.[s.key]) ? j.historyBySlot[s.key] : [];
     const localList = Array.isArray(s.regHistory) ? s.regHistory : [];
@@ -3045,8 +3053,12 @@ function findCentralItem(itemId) {
 
 function getCentralRegHistory() {
   const byKey = new Map();
+  const sources = [appState.poolRegHistory || []];
   for (const s of appState.slots.values()) {
-    for (const it of (s.regHistory || [])) {
+    sources.push(s.regHistory || []);
+  }
+  for (const list of sources) {
+    for (const it of list) {
       if (!it || !it.data) continue;
       const k = it.id || `${it.data.username || ''}|${it.data.phone || ''}`;
       const prev = byKey.get(k);
@@ -3058,6 +3070,8 @@ function getCentralRegHistory() {
           ...it,
           sentUser: Boolean(prev.sentUser || it.sentUser),
           sentPass: Boolean(prev.sentPass || it.sentPass),
+          cancelF02: Boolean(prev.cancelF02 || it.cancelF02),
+          cancelF02Text: it.cancelF02Text || prev.cancelF02Text || '',
           doneAt: Number(prev.doneAt || it.doneAt) || undefined,
           doneTimeStr: it.doneTimeStr || prev.doneTimeStr || '',
           deviceInfo: it.deviceInfo || prev.deviceInfo || null,
@@ -4388,6 +4402,15 @@ async function saveNganmiuSmsKeys(opts = {}) {
 async function toggleCentralItemDone(itemId, markDone) {
   const now = Date.now();
   let targetSlot = appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+  for (const pit of (appState.poolRegHistory || [])) {
+    if (pit.id === itemId) {
+      pit.sentUser = Boolean(markDone);
+      pit.sentPass = Boolean(markDone);
+      if (markDone) pit.doneAt = pit.doneAt || now;
+      else { delete pit.doneAt; delete pit.doneTimeStr; }
+      pit.updatedAt = now;
+    }
+  }
   for (const s of appState.slots.values()) {
     const it = (s.regHistory || []).find((x) => x.id === itemId);
     if (it) {
@@ -4435,6 +4458,14 @@ async function toggleCentralItemDone(itemId, markDone) {
 async function toggleCentralItemCancelF02(itemId, markCancel, preferredSlot = null) {
   const now = Date.now();
   let targetSlot = preferredSlot || appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+  for (const pit of (appState.poolRegHistory || [])) {
+    if (pit.id === itemId) {
+      pit.cancelF02 = Boolean(markCancel);
+      if (markCancel) pit.cancelF02Text = 'Hủy/F02/M02';
+      else delete pit.cancelF02Text;
+      pit.updatedAt = now;
+    }
+  }
   for (const s of appState.slots.values()) {
     const it = (s.regHistory || []).find((x) => x.id === itemId);
     if (it) {
@@ -4631,7 +4662,7 @@ function renderAutoRegLoop() {
   if (resBox) {
     const logs = (st.logs || []).slice(0, 6);
     if (!logs.length) {
-      resBox.innerHTML = '<div class="small mute">Bấm "Bắt đầu" để tự động chọn Mobile (1.5 cr) và tạo account luân phiên giữa từng máy (vẫn chạy khi đóng trang web).</div>';
+      resBox.innerHTML = '<div class="small mute">Bấm "Bắt đầu" để tự động tạo account vào danh sách chung (vẫn chạy khi đóng trang web).</div>';
     } else {
       resBox.innerHTML = logs.map((it) => {
         const t = new Date(it.ts).toLocaleTimeString('vi-VN', { hour12: false });
@@ -4650,9 +4681,14 @@ function renderAutoRegLoop() {
 
 function hasNewServerHistoryItem(historyBySlot) {
   if (!historyBySlot || typeof historyBySlot !== 'object') return false;
+  const localIds = new Set((appState.poolRegHistory || []).map((x) => x.id));
   for (const s of appState.slots.values()) {
-    const srvList = Array.isArray(historyBySlot[s.key]) ? historyBySlot[s.key] : [];
-    const localIds = new Set((s.regHistory || []).map((x) => x.id));
+    for (const x of (s.regHistory || [])) {
+      if (x && x.id) localIds.add(x.id);
+    }
+  }
+  for (const srvList of Object.values(historyBySlot)) {
+    if (!Array.isArray(srvList)) continue;
     if (srvList.some((x) => x && x.id && !localIds.has(x.id))) return true;
   }
   return false;
@@ -4725,22 +4761,11 @@ async function stopAutoRegLoop() {
 }
 
 async function startAutoRegLoop() {
-  const slots = Array.from(appState.slots.values());
-  if (!slots.length) {
-    toast('Chưa có máy nào để chạy', true);
-    return;
-  }
   const provider = $('autoRegProvider')?.value || 'nganmiu';
   const platform = $('autoRegPlatform')?.value === 'web' ? 'web' : 'mobile';
   const allowBackSo = Boolean($('autoRegBackSo')?.checked);
   const targetCount = Math.max(0, parseInt($('autoRegTargetCount')?.value || '0', 10) || 0);
   const autoAddAddress = Boolean(appState.autoRegLoop?.autoAddAddress);
-  const providersBySlot = {};
-  const backSoBySlot = {};
-  for (const s of slots) {
-    providersBySlot[s.key] = provider;
-    backSoBySlot[s.key] = allowBackSo;
-  }
   const startBtn = $('autoRegLoopStartBtn');
   const loader = $('autoRegLoopLoader');
   const loaderTxt = $('autoRegLoopLoaderTxt');
@@ -4753,7 +4778,7 @@ async function startAutoRegLoop() {
     if (loaderTxt) loaderTxt.textContent = 'Đang khởi động…';
   }
   try {
-    const j = await post('/api/reg-acc/auto-loop/start', { provider, platform, allowBackSo, targetCount, autoAddAddress, providersBySlot, backSoBySlot });
+    const j = await post('/api/reg-acc/auto-loop/start', { provider, platform, allowBackSo, targetCount, autoAddAddress });
     applyAutoLoopPayload(j);
     scheduleAutoLoopPoll();
     toast(`Đã bật Auto tạo Account (${provider} · ${platform === 'web' ? 'Web' : 'Mobile'})`);

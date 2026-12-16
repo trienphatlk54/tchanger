@@ -541,24 +541,19 @@ function ensureAutoRegLoopWorker() {
           await new Promise((r) => setTimeout(r, 1000));
         }
         if (!regStore.autoLoop?.running) break;
-        const slotList = Array.from(nodes.values());
-        if (!slotList.length) break;
-        const idx = Number(regStore.autoLoop.nextIdx) || 0;
-        const node = slotList[idx % slotList.length];
-        regStore.autoLoop.nextIdx = idx + 1;
-        regStore.autoLoop.currentSlotKey = node.key;
-        regStore.autoLoop.currentSlotLabel = node.label;
+        const slotKey = 'pool';
+        const slotLabel = 'Auto';
+        regStore.autoLoop.currentSlotKey = '';
+        regStore.autoLoop.currentSlotLabel = '';
         regStore.autoLoop.phase = 'creating';
-        regStore.autoLoop.statusText = `Đang chạy: ${node.label}…`;
+        regStore.autoLoop.statusText = 'Đang tạo account…';
         persistRegStore();
 
-        const provider = regStore.autoLoop.provider || regStore.autoLoop.providersBySlot?.[node.key] || 'nganmiu';
+        const provider = regStore.autoLoop.provider || 'nganmiu';
         const platform = regStore.autoLoop.platform === 'web' ? 'web' : 'mobile';
-        const allowBackSo = regStore.autoLoop.allowBackSo !== undefined
-          ? (regStore.autoLoop.allowBackSo !== false)
-          : (regStore.autoLoop.backSoBySlot?.[node.key] !== false);
+        const allowBackSo = regStore.autoLoop.allowBackSo !== false;
         setActiveRegJob({
-          slotKey: node.key,
+          slotKey,
           jobId: `auto_${Date.now()}`,
           provider,
           platform,
@@ -571,37 +566,37 @@ function ensureAutoRegLoopWorker() {
         let res;
         try {
           res = await executeSingleRegAttempt({
-            slotKey: node.key,
+            slotKey,
             provider,
             platform,
             allowBackSo,
-            tabId: `tc_${node.key}`,
+            tabId: 'tc_auto_pool',
             onStatus: (ph, msg) => {
               if (regStore.autoLoop) {
                 regStore.autoLoop.phase = ph;
-                regStore.autoLoop.statusText = `${node.label}: ${msg}`;
+                regStore.autoLoop.statusText = msg;
               }
             },
           });
           if (res && !res.ok && res.nganmiuSwitch?.switched && res.nganmiuSwitch?.synced && regStore.autoLoop?.running) {
             regStore.autoLoop.logs.unshift({
               ts: Date.now(),
-              slotKey: node.key,
-              slotLabel: node.label,
+              slotKey,
+              slotLabel,
               ok: false,
               detail: `${res.error} → Đã đổi Key Nganmiu #${res.nganmiuSwitch.activeIdx + 1}, đang thử lại…`,
             });
             persistRegStore();
             res = await executeSingleRegAttempt({
-              slotKey: node.key,
+              slotKey,
               provider,
               platform,
               allowBackSo,
-              tabId: `tc_${node.key}`,
+              tabId: 'tc_auto_pool',
               onStatus: (ph, msg) => {
                 if (regStore.autoLoop) {
                   regStore.autoLoop.phase = ph;
-                  regStore.autoLoop.statusText = `${node.label}: ${msg}`;
+                  regStore.autoLoop.statusText = msg;
                 }
               },
             });
@@ -620,7 +615,7 @@ function ensureAutoRegLoopWorker() {
 
           if (regStore.autoLoop.autoAddAddress) {
             regStore.autoLoop.phase = 'adding_address';
-            regStore.autoLoop.statusText = `${node.label}: Đang tự động thêm địa chỉ…`;
+            regStore.autoLoop.statusText = 'Đang tự động thêm địa chỉ…';
             try {
               const addrRes = await autoCreateShopeeAddress(d);
               if (addrRes.ok) {
@@ -635,8 +630,8 @@ function ensureAutoRegLoopWorker() {
 
           regStore.autoLoop.logs.unshift({
             ts: Date.now(),
-            slotKey: node.key,
-            slotLabel: node.label,
+            slotKey,
+            slotLabel,
             ok: true,
             detail: accInfo,
           });
@@ -647,8 +642,8 @@ function ensureAutoRegLoopWorker() {
             regStore.autoLoop.statusText = `Đã đạt mục tiêu ${regStore.autoLoop.sessionOkCount}/${tgt} acc`;
             regStore.autoLoop.logs.unshift({
               ts: Date.now(),
-              slotKey: node.key,
-              slotLabel: node.label,
+              slotKey,
+              slotLabel,
               ok: true,
               detail: `🎯 Đạt mục tiêu ${regStore.autoLoop.sessionOkCount}/${tgt} acc → Tự động dừng`,
             });
@@ -665,8 +660,8 @@ function ensureAutoRegLoopWorker() {
           }
           regStore.autoLoop.logs.unshift({
             ts: Date.now(),
-            slotKey: node.key,
-            slotLabel: node.label,
+            slotKey,
+            slotLabel,
             ok: false,
             detail: errDetail,
           });
