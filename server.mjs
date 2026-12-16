@@ -84,6 +84,8 @@ function defaultAutoLoopState() {
     running: false,
     nextIdx: 0,
     okCount: 0,
+    sessionOkCount: 0,
+    targetCount: 0,
     failCount: 0,
     currentSlotKey: '',
     currentSlotLabel: '',
@@ -92,6 +94,7 @@ function defaultAutoLoopState() {
     provider: 'nganmiu',
     platform: 'mobile',
     allowBackSo: true,
+    autoAddAddress: false,
     providersBySlot: {},
     backSoBySlot: {},
     logs: [],
@@ -611,8 +614,25 @@ function ensureAutoRegLoopWorker() {
 
         if (res && res.ok) {
           regStore.autoLoop.okCount = (regStore.autoLoop.okCount || 0) + 1;
+          regStore.autoLoop.sessionOkCount = (regStore.autoLoop.sessionOkCount || 0) + 1;
           const d = res.data || {};
-          const accInfo = [d.phone, d.username].filter(Boolean).join(' · ') || 'Đã tạo acc';
+          let accInfo = [d.phone, d.username].filter(Boolean).join(' · ') || 'Đã tạo acc';
+
+          if (regStore.autoLoop.autoAddAddress) {
+            regStore.autoLoop.phase = 'adding_address';
+            regStore.autoLoop.statusText = `${node.label}: Đang tự động thêm địa chỉ…`;
+            try {
+              const addrRes = await autoCreateShopeeAddress(d);
+              if (addrRes.ok) {
+                accInfo += ` · ✔ ĐC: ${addrRes.name} (${addrRes.recipientPhone})`;
+              } else {
+                accInfo += ` · ⚠ ĐC lỗi: ${addrRes.error || 'Thất bại'}`;
+              }
+            } catch (ae) {
+              accInfo += ` · ⚠ ĐC lỗi: ${ae.message || 'Thất bại'}`;
+            }
+          }
+
           regStore.autoLoop.logs.unshift({
             ts: Date.now(),
             slotKey: node.key,
@@ -620,6 +640,19 @@ function ensureAutoRegLoopWorker() {
             ok: true,
             detail: accInfo,
           });
+
+          const tgt = Number(regStore.autoLoop.targetCount) || 0;
+          if (tgt > 0 && regStore.autoLoop.sessionOkCount >= tgt) {
+            regStore.autoLoop.running = false;
+            regStore.autoLoop.statusText = `Đã đạt mục tiêu ${regStore.autoLoop.sessionOkCount}/${tgt} acc`;
+            regStore.autoLoop.logs.unshift({
+              ts: Date.now(),
+              slotKey: node.key,
+              slotLabel: node.label,
+              ok: true,
+              detail: `🎯 Đạt mục tiêu ${regStore.autoLoop.sessionOkCount}/${tgt} acc → Tự động dừng`,
+            });
+          }
         } else {
           regStore.autoLoop.failCount = (regStore.autoLoop.failCount || 0) + 1;
           let errDetail = res?.error || 'Tạo account thất bại';
@@ -657,7 +690,9 @@ function ensureAutoRegLoopWorker() {
         regStore.autoLoop.phase = 'idle';
         regStore.autoLoop.currentSlotKey = '';
         regStore.autoLoop.currentSlotLabel = '';
-        if (!regStore.autoLoop.running) regStore.autoLoop.statusText = '';
+        if (!regStore.autoLoop.running && !String(regStore.autoLoop.statusText || '').startsWith('Đã đạt mục tiêu')) {
+          regStore.autoLoop.statusText = '';
+        }
         persistRegStore();
       }
     }
@@ -1412,6 +1447,201 @@ async function vubelFetch(apiPath, method = 'GET', bodyObj = null) {
   let json = null;
   try { json = JSON.parse(text); } catch {}
   return { status: r.status, ok: r.ok, json, text, serverDate: r.headers.get('date') || '' };
+}
+
+const SERVER_VN_POPULAR_NAMES = [
+  'Minh Anh', 'Gia Huy', 'Ngọc Hân', 'Tuấn Kiệt', 'Thanh Thảo', 'Hoàng Nam',
+  'Khánh Linh', 'Đức Anh', 'Bảo Ngọc', 'Anh Quân', 'Thảo Vy', 'Quốc Bảo',
+  'Phương Anh', 'Trung Kiên', 'Hải Yến', 'Tấn Phát', 'Thùy Linh', 'Nhật Minh',
+  'Ngọc Ánh', 'Văn Hùng', 'Thị Hoa', 'Đình Phong', 'Mỹ Duyên', 'Hoài An',
+  'Kim Ngân', 'Trọng Nghĩa', 'Thanh Tâm', 'Bích Ngọc', 'Xuân Trường', 'Hồng Nhung',
+  'Quang Huy', 'Lan Anh', 'Thành Đạt', 'Bảo Trâm', 'Chí Công', 'Diệu Linh',
+  'Hữu Phước', 'Thiên Ân', 'Mai Phương', 'Gia Hân', 'Phúc An', 'Kiều Trang',
+  'Mạnh Hùng', 'Tuyết Nhi', 'Huy Hoàng', 'Khả Hân', 'Ngọc Diệp', 'Đức Thắng',
+  'Quỳnh Chi', 'Anh Thư', 'Công Minh', 'Thanh Trúc', 'Tiến Đạt', 'Yến Nhi',
+  'Sơn Tùng', 'Thảo Nguyên', 'Đăng Khoa', 'Ngọc Trâm', 'Việt Anh', 'Bảo Châu',
+  'Minh Quân', 'Thanh Huyền', 'Tuấn Anh', 'Tú Anh', 'Hải Đăng', 'Hoàng Yến',
+  'Minh Khang', 'Khánh Vy', 'Tài Lộc', 'Ngọc Mai', 'Hồng Hạnh', 'Xuân Mai',
+  'Đức Trọng', 'Thu Hà', 'Quang Dũng', 'Ngọc Lan', 'Thế Vinh', 'Hà My',
+  'Bá Thành', 'Diễm My', 'Gia Hưng', 'Ánh Tuyết', 'Thái Sơn', 'Kim Chi',
+  'Trung Hiếu', 'Thùy Dương', 'Trí Dũng', 'Bích Trâm', 'Nam Khánh', 'Ngọc Bích',
+  'Chí Bảo', 'Thu Thảo', 'Phú Quý', 'Minh Thư', 'Thanh Tùng', 'Hồng Ân',
+  'Minh Nhật', 'Thanh Bình', 'Anh Khoa', 'Minh Tú', 'Thủy Tiên', 'Minh Triết',
+  'Hoàng Bách', 'Bảo Long', 'Cẩm Tú', 'Kỳ Duyên', 'Phúc Thịnh', 'Tường Vy',
+  'Quốc Khánh', 'Thanh Hằng', 'Ngọc Quyên', 'Đức Long', 'Gia Bảo', 'Hoàng Anh',
+  'Thanh Phong', 'Thúy Nga', 'Hoàng Long', 'Duy Khang', 'Hạ Vy', 'Tâm Anh',
+];
+const _serverRecentNames = [];
+const _serverRecentAddrs = [];
+const SERVER_ADDR_LANDMARKS = [
+  '(gần ngã tư)', '(đối diện Bách Hóa Xanh)', '(nhà cửa cuốn xám)',
+  '(kế bên tiệm thuốc tây)', '(khúc gần chợ)', '(cạnh quán cà phê góc phố)',
+  '(đối diện tiệm tạp hóa)', '(nhà cổng sắt xanh)', '(gần Circle K)',
+  '(sát bên tiệm sửa xe)', '(đối diện WinMart+)', '(kế bên quán trà sữa)',
+  '(nhà có cây xoài trước cổng)', '(gần trụ ATM)', '(đối diện trường tiểu học)',
+  '(sau lưng quán phở)', '(nhà mái tôn xanh)', '(gần ngã ba đèn đỏ)',
+  '(kế bên tiệm cắt tóc)', '(đối diện chung cư)', '(cạnh cửa hàng điện thoại)',
+  '(gần bùng binh)', '(nhà tường vàng)', '(sát quán bún bò)',
+  '(kế bên siêu thị mini)', '(gần trạm xe buýt)', '(nhà có giàn hoa giấy)',
+  '(đối diện nhà văn hóa)', '(gần điểm giao dịch)', '(kế tiệm giặt ủi)',
+];
+const SERVER_ADDR_NOTES = [
+  'tới đầu hẻm gọi ra lấy', 'gọi trước 5p', 'treo trước cổng',
+  'gửi bảo vệ giúp', 'giao sau 17h', 'tới gọi mình ra nhận',
+  'không nghe máy thì nhắn tin giúp', 'giao giờ hành chính', 'gửi chú bảo vệ đầu hẻm',
+  'alô trước khi tới 10p', 'nhắn tin khi tới nơi', 'để ở kệ trước nhà giúp mình',
+  'giao buổi chiều giúp mình', 'tới trước cổng bấm chuông', 'tới hẻm alo ra lấy liền',
+];
+function srvPickOne(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function srvRandInt(min, max) { return min + Math.floor(Math.random() * (max - min + 1)); }
+function pickPopularVnNameServer() {
+  const pool = SERVER_VN_POPULAR_NAMES.filter((n) => !_serverRecentNames.includes(n));
+  const src = pool.length ? pool : SERVER_VN_POPULAR_NAMES;
+  const picked = src[Math.floor(Math.random() * src.length)];
+  _serverRecentNames.push(picked);
+  if (_serverRecentNames.length > 12) _serverRecentNames.shift();
+  return picked;
+}
+function generateVnPhone099Server() {
+  const pfx = srvPickOne(['0998', '0997', '0996']);
+  const tail = String(Math.floor(Math.random() * 1000000)).padStart(6, '0');
+  return `${pfx}${tail}`;
+}
+function srvGenerateHouseOrAlleyPrefix(avoidRaw = '') {
+  const letters = ['A', 'B', 'C', 'D'];
+  for (let t = 0; t < 6; t++) {
+    const mode = Math.random();
+    let cand;
+    if (mode < 0.25) cand = `${srvRandInt(12, 480)}/${srvRandInt(1, 38)}`;
+    else if (mode < 0.45) cand = `${srvRandInt(10, 420)}${srvPickOne(letters)}`;
+    else if (mode < 0.62) cand = `${srvRandInt(12, 260)}/${srvRandInt(2, 25)}${srvPickOne(letters)}`;
+    else if (mode < 0.78) {
+      cand = srvPickOne([`Hẻm ${srvRandInt(12, 280)}`, `Hẻm ${srvRandInt(15, 190)}/${srvRandInt(2, 18)}`, `Số ${srvRandInt(3, 68)} hẻm ${srvRandInt(12, 180)}`]);
+    } else {
+      cand = srvPickOne([`Đầu hẻm ${srvRandInt(12, 220)}`, `Cuối hẻm ${srvRandInt(15, 220)}`, `Nhà trọ hẻm ${srvRandInt(11, 160)}`, `Trong hẻm ${srvRandInt(14, 180)}`, `Nhà cuối hẻm ${srvRandInt(12, 160)}`]);
+    }
+    if (!avoidRaw || !avoidRaw.startsWith(cand)) return cand;
+  }
+  return `${srvRandInt(15, 390)}/${srvRandInt(2, 29)}`;
+}
+function srvVaryWardFormat(seg) {
+  const s = String(seg || '').trim();
+  const m = s.match(/^(?:Phường|phường|P\.?|p\.?)\s*(.+)$/);
+  if (!m) return s;
+  const wardName = m[1].trim();
+  if (!wardName || /^\d+$/.test(wardName)) return s;
+  return `${srvPickOne(['Phường ', 'P. ', 'P.', 'p. '])}${wardName}`;
+}
+function srvCookAddressFromBase(rawLine) {
+  let clean = String(rawLine || '').trim();
+  if (!clean) return '';
+  clean = clean.replace(/\([^)]*\)/g, ' ');
+  clean = clean.replace(/\s*[-–·]\s*(?:gọi|tới|treo|gửi|giao|alô|nhắn|để|không nghe)[^,]*$/i, '');
+  clean = clean.replace(/\s*,\s*(?:gọi trước|tới đầu hẻm|treo trước|gửi bảo vệ|giao sau|giao giờ|tới gọi|nhắn |alô )[^,]*$/i, '');
+  clean = clean.replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').trim();
+  const parts = clean.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return '';
+  const adminRe = /^(?:Phường|P\.|p\.|Xã|Thị trấn|TT\.|Quận|Q\.|q\.|Huyện|H\.|Thành phố|TP\.|Tỉnh|Thủ Đức|TP\.?\s*HCM|Hồ Chí Minh|Hà Nội|Đà Nẵng|Bình Dương|Đồng Nai|Cần Thơ|Hải Phòng)/i;
+  let adminIdx = parts.findIndex((p, idx) => idx > 0 && adminRe.test(p));
+  if (adminIdx === -1 && parts.length > 1) adminIdx = 1;
+  const frontParts = adminIdx > 0 ? parts.slice(0, adminIdx) : [parts[0]];
+  const adminParts = adminIdx > 0 ? parts.slice(adminIdx) : [];
+  const leadingPrefixRe = /^\s*(?:(Số(?:\s+nhà)?|Đầu\s+hẻm|Cuối\s+hẻm|Nhà\s+(?:trọ\s+)?(?:cuối\s+)?hẻm|Trong\s+hẻm|Dãy\s+trọ\s+hẻm|Hẻm|Ngõ|Ngách|Kiệt|Lô)\s+)?(\d+(?:[\/.\-]\d+)*[A-Za-z]?)(?:\s*(?:hẻm|ngõ|ngách)\s+\d+(?:[\/.\-]\d+)*[A-Za-z]?)?\s*[-–]?\s*/i;
+  const buildingRe = /^(?:Chung cư|CC|Khu\s+dân\s+cư|KDC|Khu\s+đô\s+thị|KĐT|Tòa|Block|Lô|Căn\s+hộ|Landmark|Vinhomes|Masteri)(?=\s|$)/i;
+  let coreStreet = '', buildingName = '', baseNum = '', isAlley = false;
+  for (const fp of frontParts) {
+    if (!buildingName && buildingRe.test(fp) && frontParts.length > 1) { buildingName = fp; continue; }
+    const m = fp.match(leadingPrefixRe);
+    if (m && !baseNum) {
+      const leadWord = m[1] || '';
+      baseNum = m[2] || '';
+      isAlley = /^(?:đầu\s+hẻm|cuối\s+hẻm|nhà\s+|trong\s+hẻm|dãy\s+trọ|hẻm|ngõ|ngách|kiệt)/i.test(leadWord);
+    }
+    const stripped = fp.replace(leadingPrefixRe, '').trim();
+    const chosen = stripped || fp;
+    coreStreet = coreStreet ? `${coreStreet}, ${chosen}` : chosen;
+  }
+  if (!coreStreet) coreStreet = buildingName || frontParts[0];
+  const adminTail = adminParts.map((seg, i) => (i === 0 ? srvVaryWardFormat(seg) : seg)).join(', ');
+  let numOrAlley;
+  if (baseNum) {
+    const curDepth = (baseNum.match(/\//g) || []).length;
+    const extraCount = curDepth === 0 ? (Math.random() < 0.55 ? 2 : 1) : (curDepth === 1 ? (Math.random() < 0.8 ? 1 : 0) : 0);
+    const subs = [];
+    for (let i = 0; i < extraCount; i++) subs.push(String(Math.floor(Math.random() * 48) + 1));
+    if (subs.length > 0 && !/[A-Za-z]$/.test(baseNum) && Math.random() < 0.2) subs[subs.length - 1] += srvPickOne(['A', 'B']);
+    const combinedNum = subs.length ? `${baseNum}/${subs.join('/')}` : baseNum;
+    if (isAlley) numOrAlley = `${srvPickOne(['Hẻm', 'hẻm', 'Đầu hẻm', 'Cuối hẻm', 'Nhà trọ hẻm', 'Trong hẻm'])} ${combinedNum}`;
+    else {
+      const r = Math.random();
+      numOrAlley = r < 0.55 ? combinedNum : (r < 0.8 ? `Số ${combinedNum}` : `Hẻm ${combinedNum}`);
+    }
+  } else {
+    numOrAlley = srvGenerateHouseOrAlleyPrefix(rawLine);
+  }
+  const landmark = srvPickOne(SERVER_ADDR_LANDMARKS);
+  const note = srvPickOne(SERVER_ADDR_NOTES);
+  const lmBare = landmark.replace(/^\(|\)$/g, '');
+  const locPrimary = buildingName ? `${numOrAlley} ${coreStreet} (${buildingName})` : `${numOrAlley} ${coreStreet}`;
+  const locFlipped = buildingName ? `${buildingName}, ${numOrAlley} ${coreStreet}` : `${coreStreet}, ${numOrAlley}`;
+  const patterns = [
+    () => adminTail ? `${locPrimary} ${landmark}, ${adminTail}, ${note}` : `${locPrimary} ${landmark}, ${note}`,
+    () => adminTail ? `${locPrimary}, ${adminTail} ${landmark} - ${note}` : `${locPrimary} ${landmark} - ${note}`,
+    () => adminTail ? `${locPrimary} (${note}; ${lmBare}), ${adminTail}` : `${locPrimary} (${note}; ${lmBare})`,
+    () => adminTail ? `${locFlipped} ${landmark}, ${adminTail} (${note})` : `${locFlipped} ${landmark} (${note})`,
+    () => adminTail ? `${locPrimary}, ${adminTail}, ${landmark} · ${note}` : `${locPrimary}, ${landmark} · ${note}`,
+  ];
+  return srvPickOne(patterns)();
+}
+function pickSavedAddressServer() {
+  const raw = String(regStore.settings?.addressText || '').trim();
+  const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!lines.length) {
+    return srvCookAddressFromBase('232 Tô Hiệu, Phường Phú Thạnh, Thành phố Hồ Chí Minh');
+  }
+  let baseLine = lines[0];
+  if (lines.length > 1) {
+    const pool = lines.filter((a) => !_serverRecentAddrs.includes(a));
+    const src = pool.length ? pool : lines;
+    baseLine = src[Math.floor(Math.random() * src.length)];
+    _serverRecentAddrs.push(baseLine);
+    if (_serverRecentAddrs.length > Math.min(8, lines.length - 1)) _serverRecentAddrs.shift();
+  }
+  return srvCookAddressFromBase(baseLine) || baseLine;
+}
+async function autoCreateShopeeAddress(d = {}) {
+  const name = pickPopularVnNameServer();
+  const recipientPhone = generateVnPhone099Server();
+  const detail = pickSavedAddressServer();
+  const body = {
+    name,
+    recipientPhone,
+    detail,
+    state: 'Thành phố Hồ Chí Minh',
+    city: 'Phường Phú Thạnh',
+    district: '',
+    setDefault: true,
+  };
+  if (d.spc_st) body.spc_st = d.spc_st;
+  if (d.cookie) body.cookie = d.cookie;
+  if (d.cookie_vubel) body.cookie_vubel = d.cookie_vubel;
+  if (!d.spc_st && !d.cookie && !d.cookie_vubel) {
+    if (d.phone) body.phone = d.phone;
+    if (d.username) body.username = d.username;
+    if (d.password) body.password = d.password;
+  }
+  const up = await vubelFetch('/shopee/create-address', 'POST', body);
+  const j = up.json || {};
+  if (!up.ok || j.ok === false) {
+    return {
+      ok: false,
+      name,
+      recipientPhone,
+      detail,
+      error: maskBrandText(j.message || j.msg || j.error || `HTTP ${up.status}`),
+    };
+  }
+  return { ok: true, name, recipientPhone, detail, data: j };
 }
 
 function getVubelWebToken() {
@@ -2847,12 +3077,15 @@ const server = http.createServer(async (req, res) => {
       if (body.provider) regStore.autoLoop.provider = String(body.provider).trim();
       if (body.platform) regStore.autoLoop.platform = body.platform === 'web' ? 'web' : 'mobile';
       if ('allowBackSo' in body) regStore.autoLoop.allowBackSo = body.allowBackSo !== false;
+      if ('autoAddAddress' in body) regStore.autoLoop.autoAddAddress = Boolean(body.autoAddAddress);
+      if ('targetCount' in body) regStore.autoLoop.targetCount = Math.max(0, Number(body.targetCount) || 0);
       if (body.providersBySlot && typeof body.providersBySlot === 'object') {
         regStore.autoLoop.providersBySlot = body.providersBySlot;
       }
       if (body.backSoBySlot && typeof body.backSoBySlot === 'object') {
         regStore.autoLoop.backSoBySlot = body.backSoBySlot;
       }
+      regStore.autoLoop.sessionOkCount = 0;
       regStore.autoLoop.running = true;
       persistRegStore();
       ensureAutoRegLoopWorker();
@@ -2868,6 +3101,8 @@ const server = http.createServer(async (req, res) => {
       if (body.provider) regStore.autoLoop.provider = String(body.provider).trim();
       if (body.platform) regStore.autoLoop.platform = body.platform === 'web' ? 'web' : 'mobile';
       if ('allowBackSo' in body) regStore.autoLoop.allowBackSo = body.allowBackSo !== false;
+      if ('autoAddAddress' in body) regStore.autoLoop.autoAddAddress = Boolean(body.autoAddAddress);
+      if ('targetCount' in body) regStore.autoLoop.targetCount = Math.max(0, Number(body.targetCount) || 0);
       persistRegStore();
       return sendJson(res, 200, { ok: true, autoLoop: regStore.autoLoop });
     }

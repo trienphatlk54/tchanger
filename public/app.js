@@ -4512,14 +4512,19 @@ async function importAccountsFromSheet(silent = false) {
   }
 }
 
-async function saveAutoRegConfig() {
+async function saveAutoRegConfig(overrides = {}) {
   const provider = $('autoRegProvider')?.value || 'nganmiu';
   const platform = $('autoRegPlatform')?.value === 'web' ? 'web' : 'mobile';
   const allowBackSo = Boolean($('autoRegBackSo')?.checked);
+  const targetCount = Math.max(0, parseInt($('autoRegTargetCount')?.value || '0', 10) || 0);
+  const autoAddAddress = 'autoAddAddress' in overrides
+    ? Boolean(overrides.autoAddAddress)
+    : Boolean(appState.autoRegLoop?.autoAddAddress);
   try {
-    const j = await post('/api/reg-acc/auto-loop/config', { provider, platform, allowBackSo });
+    const j = await post('/api/reg-acc/auto-loop/config', { provider, platform, allowBackSo, targetCount, autoAddAddress });
     if (j?.autoLoop) appState.autoRegLoop = j.autoLoop;
-    toast(`Đã cập nhật cấu hình Auto: ${provider} · ${platform === 'web' ? 'Web (1 cr)' : 'Mobile (1.5 cr)'}`);
+    renderAutoRegLoop();
+    toast(`Đã cập nhật Auto: ${provider} · ${platform === 'web' ? 'Web' : 'Mobile'}${targetCount > 0 ? ` · Mục tiêu ${targetCount}` : ''}${autoAddAddress ? ' · Auto ĐC: Bật' : ''}`);
   } catch (e) {
     toast(e.message || 'Không cập nhật được cấu hình Auto', true);
   }
@@ -4549,6 +4554,11 @@ function bindAutoRegLoopEvents() {
   $('autoRegProvider')?.addEventListener('change', () => saveAutoRegConfig());
   $('autoRegPlatform')?.addEventListener('change', () => saveAutoRegConfig());
   $('autoRegBackSo')?.addEventListener('change', () => saveAutoRegConfig());
+  $('autoRegTargetCount')?.addEventListener('change', () => saveAutoRegConfig());
+  $('autoRegAddAddrBtn')?.addEventListener('click', () => {
+    const next = !Boolean(appState.autoRegLoop?.autoAddAddress);
+    saveAutoRegConfig({ autoAddAddress: next });
+  });
   $('autoRegNganmiuSaveBtn')?.addEventListener('click', () => saveNganmiuSmsKeys());
   $('autoRegNganmiuSwitchBtn')?.addEventListener('click', () => {
     const curActive = appState.regAcc?.nganmiuActiveIdx === 1 ? 1 : 0;
@@ -4590,7 +4600,20 @@ function renderAutoRegLoop() {
     }
   }
   if (stats) {
-    stats.textContent = `Thành công: ${st.okCount || 0} · Thất bại: ${st.failCount || 0}`;
+    const tgt = Number(st.targetCount) || 0;
+    const ses = Number(st.sessionOkCount) || 0;
+    stats.textContent = `Thành công: ${st.okCount || 0}${tgt > 0 ? ` (${ses}/${tgt})` : ''} · Thất bại: ${st.failCount || 0}`;
+  }
+  const tgtInp = $('autoRegTargetCount');
+  if (tgtInp && document.activeElement !== tgtInp && typeof st.targetCount === 'number') {
+    tgtInp.value = String(st.targetCount);
+  }
+  const addAddrBtn = $('autoRegAddAddrBtn');
+  if (addAddrBtn) {
+    const on = Boolean(st.autoAddAddress);
+    addAddrBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    addAddrBtn.className = on ? 'btn sm' : 'btn sm soft';
+    addAddrBtn.textContent = on ? '📍 Auto địa chỉ: Bật' : '📍 Auto địa chỉ: Tắt';
   }
   const isRunning = Boolean(st.running);
   if (startBtn) {
@@ -4710,6 +4733,8 @@ async function startAutoRegLoop() {
   const provider = $('autoRegProvider')?.value || 'nganmiu';
   const platform = $('autoRegPlatform')?.value === 'web' ? 'web' : 'mobile';
   const allowBackSo = Boolean($('autoRegBackSo')?.checked);
+  const targetCount = Math.max(0, parseInt($('autoRegTargetCount')?.value || '0', 10) || 0);
+  const autoAddAddress = Boolean(appState.autoRegLoop?.autoAddAddress);
   const providersBySlot = {};
   const backSoBySlot = {};
   for (const s of slots) {
@@ -4728,7 +4753,7 @@ async function startAutoRegLoop() {
     if (loaderTxt) loaderTxt.textContent = 'Đang khởi động…';
   }
   try {
-    const j = await post('/api/reg-acc/auto-loop/start', { provider, platform, allowBackSo, providersBySlot, backSoBySlot });
+    const j = await post('/api/reg-acc/auto-loop/start', { provider, platform, allowBackSo, targetCount, autoAddAddress, providersBySlot, backSoBySlot });
     applyAutoLoopPayload(j);
     scheduleAutoLoopPoll();
     toast(`Đã bật Auto tạo Account (${provider} · ${platform === 'web' ? 'Web' : 'Mobile'})`);
