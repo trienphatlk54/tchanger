@@ -2227,8 +2227,7 @@ const server = http.createServer(async (req, res) => {
       const slotKey = String(body.slotKey || '').trim();
       const id = String(body.id || '').trim();
       if (!slotKey || !id) return sendJson(res, 400, { ok: false, msg: 'Thiếu slotKey hoặc id' });
-      const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
-      const found = list.find((x) => x.id === id);
+      const found = findRegItemAnywhere(slotKey, id);
       if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
       regStore.selectedBySlot[slotKey] = id;
       persistRegStore();
@@ -2240,24 +2239,27 @@ const server = http.createServer(async (req, res) => {
       const raw = await readRequestBody(req);
       let body = {};
       try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
-      const slotKey = String(body.slotKey || '').trim();
+      const slotKey = String(body.slotKey || 'n1').trim();
       const id = String(body.id || '').trim();
       const field = String(body.field || '').trim();
-      if (!slotKey || !id || !['username', 'password', 'phone', 'spc_st', 'other'].includes(field)) {
+      if (!id || !['username', 'password', 'phone', 'spc_st', 'other', 'done', 'undone'].includes(field)) {
         return sendJson(res, 400, { ok: false, msg: 'Tham số không hợp lệ' });
       }
-      let found = (Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : []).find((x) => x.id === id);
-      if (!found) {
-        for (const list of Object.values(regStore.historyBySlot || {})) {
-          if (!Array.isArray(list)) continue;
-          found = list.find((x) => x.id === id);
-          if (found) break;
-        }
-      }
+      let found = findRegItemAnywhere(slotKey, id);
       if (!found) return sendJson(res, 404, { ok: false, msg: 'Không tìm thấy tài khoản' });
       const wasDone = Boolean(found.sentUser && found.sentPass);
       if (field === 'username') found.sentUser = true;
       if (field === 'password') found.sentPass = true;
+      if (field === 'done') {
+        found.sentUser = true;
+        found.sentPass = true;
+      }
+      if (field === 'undone') {
+        found.sentUser = false;
+        found.sentPass = false;
+        delete found.doneAt;
+        delete found.doneTimeStr;
+      }
       if (found.sentUser && found.sentPass) {
         if (!found.doneAt) found.doneAt = Number(body.doneAt) || Date.now();
         if (!found.doneTimeStr) found.doneTimeStr = formatVnDateTime(found.doneAt);
@@ -2337,6 +2339,11 @@ const server = http.createServer(async (req, res) => {
         rows = parsed;
       }
 
+      const replaceMode = body.replace !== false;
+      if (replaceMode) {
+        regStore.historyBySlot = {};
+        regStore.selectedBySlot = {};
+      }
       const existingByUser = new Map();
       for (const list of Object.values(regStore.historyBySlot || {})) {
         if (!Array.isArray(list)) continue;

@@ -2960,8 +2960,22 @@ async function loadRegAccount(showToast = false) {
   try {
     const j = await api('/api/reg-acc/account');
     appState.regAcc = j;
+    const prevSheetId = (() => { try { return localStorage.getItem('tc_reg_sheet_id') || ''; } catch { return ''; } })();
+    if (j.sheetId) {
+      try { localStorage.setItem('tc_reg_sheet_id', j.sheetId); } catch {}
+    }
     syncNganmiuKeyInput(j);
-    applyServerRegHistoryPayload(j);
+    if (j.sheetId && prevSheetId && prevSheetId !== j.sheetId) {
+      for (const s of appState.slots.values()) {
+        s.regHistory = [];
+        s.regSelectedId = '';
+        s.regState = null;
+        try { localStorage.removeItem(`tc-reg-store-${s.key}`); } catch {}
+      }
+      await importAccountsFromSheet(true);
+    } else {
+      applyServerRegHistoryPayload(j);
+    }
     syncRegControls();
     if (showToast) toast(`Credits tạo acc: ${j.credits} (hôm nay: ${j.regToday})`);
   } catch (e) {
@@ -3105,9 +3119,14 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
 }
 
 function selectNextUnusedRegAccount(slot) {
-  const takenByOthers = new Set();
+  const takenIds = new Set();
+  const takenUsers = new Set();
   for (const s of appState.slots.values()) {
-    if (s.key !== slot.key && s.regSelectedId) takenByOthers.add(s.regSelectedId);
+    if (s.key !== slot.key && s.regSelectedId) {
+      takenIds.add(s.regSelectedId);
+      const u = String(s.regState?.data?.username || '').trim().toLowerCase();
+      if (u) takenUsers.add(u);
+    }
   }
   const unused = getCentralRegHistory()
     .filter((it) => !(it.sentUser && it.sentPass))
@@ -3116,7 +3135,16 @@ function selectNextUnusedRegAccount(slot) {
     toast(`[${slot.label}] Không còn acc chưa làm`, true);
     return;
   }
-  const picked = unused.find((it) => !takenByOthers.has(it.id)) || unused[0];
+  const picked = unused.find((it) => {
+    if (takenIds.has(it.id)) return false;
+    const u = String(it.data?.username || '').trim().toLowerCase();
+    if (u && takenUsers.has(u)) return false;
+    return true;
+  });
+  if (!picked) {
+    toast(`[${slot.label}] Các acc chưa làm đều đang được máy khác chọn`, true);
+    return;
+  }
   selectRegHistoryItem(slot, picked.id);
   toast(`[${slot.label}] Đã chọn acc tiếp theo: ${picked.data?.username || picked.id}`);
 }
@@ -3424,8 +3452,8 @@ function renderCentralAccountTable() {
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Chọn</th><th>Status (0)</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th></tr></thead>
-        <tbody><tr><td colspan="7" class="mute small">Chưa có tài khoản nào trên Sheet.</td></tr></tbody>
+        <thead><tr><th>Chọn</th><th>Status (0)</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th><th>Xong</th></tr></thead>
+        <tbody><tr><td colspan="8" class="mute small">Chưa có tài khoản nào trên Sheet.</td></tr></tbody>
       </table>
     `;
     return;
@@ -3451,6 +3479,7 @@ function renderCentralAccountTable() {
           <th>Thời gian</th>
           <th>Thời gian làm</th>
           <th>Máy</th>
+          <th>Xong</th>
         </tr>
       </thead>
       <tbody>
@@ -3482,12 +3511,21 @@ function renderCentralAccountTable() {
               <td class="small mute" title="${apiTime ? esc(dt(apiTime)) : ''}">${apiTime ? esc(dtShort(apiTime)) : '—'}</td>
               <td class="small mute">${esc(doneTimeDisplay)}</td>
               <td class="small mute reg-hist-cell-trunc" title="${esc(devTxt)}">${esc(devTxt)}</td>
+              <td style="text-align:center">
+                <input type="checkbox" data-central-toggle-done="${esc(it.id)}" ${done ? 'checked' : ''} title="${done ? 'Đang ở trạng thái Đã làm (tick lại để chuyển Chưa làm)' : 'Tick để chuyển sang Đã làm'}" style="cursor:pointer">
+              </td>
             </tr>
           `;
         }).join('')}
       </tbody>
     </table>
   `;
+
+  for (const chk of box.querySelectorAll('[data-central-toggle-done]')) {
+    chk.addEventListener('change', () => {
+      toggleCentralItemDone(chk.dataset.centralToggleDone, chk.checked);
+    });
+  }
 
   for (const btn of box.querySelectorAll('[data-central-pick]')) {
     btn.addEventListener('click', () => {
@@ -4282,14 +4320,74 @@ async function saveNganmiuSmsKeys(opts = {}) {
   }
 }
 
+async function toggleCentralItemDone(itemId, markDone) {
+  const now = Date.now();
+  let targetSlot = appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+  for (const s of appState.slots.values()) {
+    const it = (s.regHistory || []).find((x) => x.id === itemId);
+    if (it) {
+      if (s.regSelectedId === itemId) targetSlot = s;
+      it.sentUser = Boolean(markDone);
+      it.sentPass = Boolean(markDone);
+      if (markDone) {
+        it.doneAt = it.doneAt || now;
+      } else {
+        delete it.doneAt;
+        delete it.doneTimeStr;
+      }
+      it.updatedAt = now;
+      saveSlotRegStoreLocal(s);
+      syncFloatingRegButtons(s);
+    }
+  }
+  renderCentralAccountTable();
+  try {
+    const res = await post('/api/reg-acc/mark-sent', {
+      slotKey: targetSlot?.key || 'n1',
+      id: itemId,
+      field: markDone ? 'done' : 'undone',
+      doneAt: markDone ? now : undefined,
+    });
+    if (res?.item?.doneTimeStr) {
+      for (const s of appState.slots.values()) {
+        const it = (s.regHistory || []).find((x) => x.id === itemId);
+        if (it) it.doneTimeStr = res.item.doneTimeStr;
+      }
+      renderCentralAccountTable();
+    }
+    toast(markDone ? 'Đã chuyển sang Đã làm' : 'Đã chuyển về Chưa làm');
+  } catch (e) {
+    toast(e.message || 'Không cập nhật được trạng thái', true);
+  }
+}
+
 async function importAccountsFromSheet(silent = false) {
   const btn = $('centralImportSheetBtn');
   if (btn) btn.disabled = true;
   try {
-    const j = await post('/api/reg-acc/import-sheet', {});
-    applyServerRegHistoryPayload({ historyBySlot: j.historyBySlot, selectedBySlot: j.selectedBySlot });
+    const j = await post('/api/reg-acc/import-sheet', { replace: true });
+    const hMap = j.historyBySlot || {};
+    const sMap = j.selectedBySlot || {};
+    for (const s of appState.slots.values()) {
+      s.regHistory = Array.isArray(hMap[s.key]) ? hMap[s.key] : [];
+      s.regSelectedId = sMap[s.key] || '';
+      const picked = s.regHistory.find((x) => x.id === s.regSelectedId) || null;
+      s.regState = picked
+        ? {
+            pending: false,
+            itemId: picked.id,
+            apiCreatedAt: picked.apiCreatedAt || picked.data?.timeCreated || picked.createdAt || '',
+            createdAt: picked.createdAt || picked.updatedAt || Date.now(),
+            updatedAt: picked.updatedAt || picked.createdAt || Date.now(),
+            data: picked.data,
+            sheet: picked.sheet || null,
+          }
+        : null;
+      saveSlotRegStoreLocal(s);
+      syncFloatingRegButtons(s);
+    }
     renderCentralAccountTable();
-    if (!silent) toast(j.msg || `Đã khôi phục ${j.imported || 0} tài khoản`);
+    if (!silent) toast(j.msg || `Đã tải ${j.totalRows || 0} tài khoản từ Sheet`);
   } catch (e) {
     if (!silent) toast(e.message || 'Không khôi phục được từ Sheet', true);
   } finally {
