@@ -1682,10 +1682,11 @@ async function autoCreateShopeeAddress(d = {}, savedItem = null) {
   }
 
   const name = pickPopularVnNameServer();
-  const recipientPhone = generateVnPhone099Server();
+  const recipientPhone = `+84${generateVnPhone099Server().slice(1)}`;
   const detail = pickSavedAddressServer();
   const body = {
     name,
+    phone: recipientPhone,
     recipientPhone,
     detail,
     state: 'Thành phố Hồ Chí Minh',
