@@ -353,6 +353,9 @@ body {
   background: var(--bg);
   min-width: 0;
 }
+.phone-side-box[hidden] {
+  display: none;
+}
 .phone-side-send .btn.sm {
   width: 100%;
   padding: 5px 5px;

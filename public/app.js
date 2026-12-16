@@ -403,7 +403,9 @@ class PhoneSlot {
             <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
             <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
             <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
-            <button type="button" class="btn sm soft" id="${k}-sideApproveBtn" hidden>Login Approved</button>
+          </div>
+          <div class="phone-side-box" id="${k}-sideApproveBox" hidden>
+            <button type="button" class="btn sm soft" id="${k}-sideApproveBtn">Login Approved</button>
           </div>
           <div class="phone-side-box phone-side-nav">
             <button type="button" class="btn sm soft" id="${k}-backBtn">◀ Back</button>
@@ -3325,9 +3327,11 @@ function syncFloatingRegButtons(slot) {
       pBtn.classList.toggle('is-done', hasVal && isDone);
     }
   }
+  const apBox = slot.el('sideApproveBox');
   const apBtn = slot.el('sideApproveBtn');
   if (apBtn) {
     const hasAcc = Boolean(d.username || d.phone);
+    if (apBox) apBox.hidden = !hasAcc;
     apBtn.hidden = !hasAcc;
     if (hasAcc) {
       const apKey = itemId || d.phone || d.username || '';
@@ -4435,12 +4439,26 @@ async function saveAutoRegConfig() {
   }
 }
 
+async function syncAccountsToSheet() {
+  const btn = $('centralSyncSheetBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const j = await post('/api/reg-acc/sync-to-sheet', {});
+    toast(j.msg || `Đã đồng bộ ${j.updated || 0} dòng tới Sheet`);
+  } catch (e) {
+    toast(e.message || 'Không đồng bộ được tới Sheet', true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function bindAutoRegLoopEvents() {
   if (_autoRegLoopBound) return;
   _autoRegLoopBound = true;
   $('autoRegLoopStartBtn')?.addEventListener('click', () => startAutoRegLoop());
   $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
   $('centralImportSheetBtn')?.addEventListener('click', () => importAccountsFromSheet(false));
+  $('centralSyncSheetBtn')?.addEventListener('click', () => syncAccountsToSheet());
   $('autoRegRefreshBtn')?.addEventListener('click', () => loadRegAccount(true));
   $('autoRegProvider')?.addEventListener('change', () => saveAutoRegConfig());
   $('autoRegPlatform')?.addEventListener('change', () => saveAutoRegConfig());

@@ -2281,6 +2281,137 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, item: found, sheetDone });
     }
 
+    if (p === '/api/reg-acc/sync-to-sheet' && req.method === 'POST') {
+      if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
+      const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
+      if (!sheetId) return sendJson(res, 400, { ok: false, msg: 'Chưa có Google Sheet để đồng bộ' });
+
+      const allItems = [];
+      const seenU = new Set();
+      for (const list of Object.values(regStore.historyBySlot || {})) {
+        if (!Array.isArray(list)) continue;
+        for (const it of list) {
+          if (!it?.data) continue;
+          const u = String(it.data.username || '').trim().toLowerCase();
+          if (u && seenU.has(u)) continue;
+          if (u) seenU.add(u);
+          allItems.push(it);
+        }
+      }
+
+      if (GOOGLE_SHEET_WEBHOOK_URL) {
+        try {
+          const itemsPayload = allItems.map((it) => {
+            const done = Boolean(it.sentUser && it.sentPass);
+            const doneTimeStr = done ? String(it.doneTimeStr || formatVnDateTime(it.doneAt || it.updatedAt || Date.now())).trim() : '';
+            return {
+              username: String(it.data?.username || '').trim(),
+              phone: String(it.data?.phone || '').trim(),
+              accountLine: String(it.data?.accountLine || '').trim(),
+              status: done ? 'DONE' : '',
+              doneTimeStr,
+            };
+          });
+          const r = await fetch(GOOGLE_SHEET_WEBHOOK_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'sync_done_batch', sheetId, sheetTab, items: itemsPayload }),
+            signal: AbortSignal.timeout(25000),
+          });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok || j.ok === false) {
+            return sendJson(res, 400, { ok: false, msg: j.msg || j.error || `Webhook HTTP ${r.status}` });
+          }
+          return sendJson(res, 200, { ok: true, updated: j.updated ?? itemsPayload.length, msg: `Đã đồng bộ ${j.updated ?? itemsPayload.length} dòng tới Sheet (${sheetTab})` });
+        } catch (e) {
+          return sendJson(res, 400, { ok: false, msg: e.message || 'Lỗi gửi Webhook Google Sheet' });
+        }
+      }
+
+      const sa = loadGoogleServiceAccount();
+      if (!sa) {
+        return sendJson(res, 400, {
+          ok: false,
+          msg: 'Chưa cấu hình GOOGLE_SERVICE_ACCOUNT_JSON (quyền Editor trên Sheet) hoặc GOOGLE_SHEET_WEBHOOK_URL để ghi lên Google Sheet.',
+        });
+      }
+
+      try {
+        const token = await getGoogleSheetsToken(sa);
+        const apiRoot = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
+        const readRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!A:Z`)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        const readJson = await readRes.json().catch(() => ({}));
+        if (!readRes.ok) {
+          return sendJson(res, 400, { ok: false, msg: readJson.error?.message || `Sheets API HTTP ${readRes.status}` });
+        }
+        const values = Array.isArray(readJson.values) ? readJson.values : [];
+        const byUser = new Map();
+        const byPhone = new Map();
+        const byLine = new Map();
+        for (const it of allItems) {
+          const u = String(it.data?.username || '').trim().toLowerCase();
+          const ph = String(it.data?.phone || '').trim();
+          const ln = String(it.data?.accountLine || '').trim();
+          if (u) byUser.set(u, it);
+          if (ph) byPhone.set(ph, it);
+          if (ln) byLine.set(ln, it);
+        }
+
+        const dataUpdates = [];
+        for (let i = 1; i < values.length; i++) {
+          const row = values[i] || [];
+          const colA = String(row[0] || '').trim();
+          if (!colA) continue;
+          let matched = byLine.get(colA) || null;
+          if (!matched && colA.includes('|')) {
+            const parts = colA.split('|');
+            const u = String(parts.length >= 4 ? parts[1] : parts[0]).trim().toLowerCase();
+            const ph = String(parts.length >= 4 ? parts[2] : (parts[2] || '')).trim();
+            matched = (u && byUser.get(u)) || (ph && byPhone.get(ph)) || null;
+          } else if (!matched) {
+            matched = byUser.get(colA.toLowerCase()) || null;
+          }
+          if (!matched) continue;
+          const done = Boolean(matched.sentUser && matched.sentPass);
+          const nextE = done ? 'DONE' : '';
+          const nextF = done ? String(matched.doneTimeStr || formatVnDateTime(matched.doneAt || matched.updatedAt || Date.now())).trim() : '';
+          const curE = String(row[4] || '').trim();
+          const curF = String(row[5] || '').trim();
+          if (curE !== nextE || curF !== nextF) {
+            dataUpdates.push({
+              range: `${sheetTab}!E${i + 1}:F${i + 1}`,
+              values: [[nextE, nextF]],
+            });
+          }
+        }
+
+        if (dataUpdates.length) {
+          const batchRes = await fetch(`${apiRoot}/values:batchUpdate`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ valueInputOption: 'RAW', data: dataUpdates }),
+            signal: AbortSignal.timeout(20000),
+          });
+          const bj = await batchRes.json().catch(() => ({}));
+          if (!batchRes.ok) {
+            return sendJson(res, 400, { ok: false, msg: bj.error?.message || `Sheets batchUpdate HTTP ${batchRes.status}` });
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          updated: dataUpdates.length,
+          msg: dataUpdates.length
+            ? `Đã đồng bộ ${dataUpdates.length} dòng (cột E & F) lên Sheet (${sheetTab})`
+            : `Dữ liệu cột E & F trên Sheet (${sheetTab}) đã khớp`,
+        });
+      } catch (e) {
+        return sendJson(res, 400, { ok: false, msg: e.message || 'Lỗi đồng bộ Google Sheet' });
+      }
+    }
+
     if (p === '/api/reg-acc/import-sheet' && req.method === 'POST') {
       if (!verifyAuthCookie(req)) return sendJson(res, 401, { ok: false, msg: 'Unauthorized' });
       const raw = await readRequestBody(req);
