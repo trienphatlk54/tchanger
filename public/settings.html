@@ -400,7 +400,12 @@
 
   if (body.action === 'mark_done') {
     var r = findRow(body.username, body.phone, body.accountLine);
-    if (r > 0) writeStatus(r, body.value || 'DONE', body.timeValue || '', body.machineValue || '');
+    if (r > 0) writeStatus(
+      r,
+      body.value !== undefined ? body.value : 'DONE',
+      body.timeValue !== undefined ? body.timeValue : '',
+      body.machineValue !== undefined ? body.machineValue : ''
+    );
     return ContentService.createTextOutput(JSON.stringify({ ok: r > 0, row: r })).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -417,7 +422,13 @@
       var it = items[k];
       var r2 = findRow(it.username, it.phone, it.accountLine);
       if (r2 > 0) {
-        writeStatus(r2, it.status || 'DONE', it.doneTimeStr || '', it.machineStr || '', it.cancelF02Str);
+        writeStatus(
+          r2,
+          it.status !== undefined ? it.status : 'DONE',
+          it.doneTimeStr !== undefined ? it.doneTimeStr : '',
+          it.machineStr !== undefined ? it.machineStr : '',
+          it.cancelF02Str
+        );
         updated++;
       }
     }

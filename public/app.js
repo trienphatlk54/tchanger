@@ -4420,7 +4420,13 @@ async function toggleCentralItemDone(itemId, markDone) {
       }
       renderCentralAccountTable();
     }
-    toast(markDone ? 'Đã chuyển sang Đã làm' : 'Đã chuyển về Chưa làm');
+    if (res?.sheetDone?.saved) {
+      toast(markDone ? 'Đã chuyển sang Đã làm & tự động đồng bộ lên Sheet' : 'Đã chuyển về Chưa làm & tự động đồng bộ lên Sheet');
+    } else if (res?.sheetDone?.msg) {
+      toast(`Đã cập nhật trạng thái, nhưng đồng bộ Sheet lỗi: ${res.sheetDone.msg}`, true);
+    } else {
+      toast(markDone ? 'Đã chuyển sang Đã làm' : 'Đã chuyển về Chưa làm');
+    }
   } catch (e) {
     toast(e.message || 'Không cập nhật được trạng thái', true);
   }

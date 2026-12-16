@@ -1848,7 +1848,9 @@ async function syncDoneToGoogleSheet(item = {}) {
   const password = String(d.password || '').trim();
   const accountLine = String(d.accountLine || '').trim();
   if (!username && !phone && !accountLine) return { saved: false, reason: 'empty_account' };
-  const doneTimeStr = String(item.doneTimeStr || formatVnDateTime(item.doneAt || Date.now())).trim();
+  const isDone = Boolean(item.sentUser && item.sentPass);
+  const statusVal = isDone ? 'DONE' : '';
+  const doneTimeStr = isDone ? String(item.doneTimeStr || formatVnDateTime(item.doneAt || Date.now())).trim() : '';
   const machineStr = formatMachineLabel(item);
 
   const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
@@ -1866,7 +1868,7 @@ async function syncDoneToGoogleSheet(item = {}) {
           sheetTab,
           columnIndex: 4,
           columnLetter: 'E',
-          value: 'DONE',
+          value: statusVal,
           timeColumnIndex: 5,
           timeColumnLetter: 'F',
           timeValue: doneTimeStr,
@@ -1923,7 +1925,7 @@ async function syncDoneToGoogleSheet(item = {}) {
       const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!E${matchRowNum}:G${matchRowNum}`)}?valueInputOption=RAW`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ values: [['DONE', doneTimeStr, machineStr]] }),
+        body: JSON.stringify({ values: [[statusVal, doneTimeStr, machineStr]] }),
         signal: AbortSignal.timeout(15000),
       });
       if (!putRes.ok) {
@@ -2397,7 +2399,12 @@ const server = http.createServer(async (req, res) => {
       found.updatedAt = Date.now();
       persistRegStore();
       let sheetDone = null;
-      if (!wasDone && found.sentUser && found.sentPass) {
+      if (
+        field === 'done' ||
+        field === 'undone' ||
+        (!wasDone && found.sentUser && found.sentPass) ||
+        devInfo
+      ) {
         sheetDone = await syncDoneToGoogleSheet(found).catch(() => null);
       }
       let sheetCancel = null;
