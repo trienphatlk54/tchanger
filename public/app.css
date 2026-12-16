@@ -361,6 +361,15 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.phone-side-send .btn.sm.reg-approve-on {
+  background: color-mix(in srgb, var(--ok) 24%, var(--card));
+  color: var(--ok);
+  border-color: var(--ok);
+  font-weight: 700;
+}
+.phone-side-send .btn.sm[hidden] {
+  display: none;
+}
 .phone-side-acc {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10.5px !important;
@@ -877,6 +886,7 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
 }
 .table-wrapper.q-bk-wrap table.bk:not(.rot-table) tr {
   display: table-row;
+  height: 24px;
   padding: 0;
   font-size: 9px;
   line-height: 1.2;
@@ -889,6 +899,12 @@ textarea { width: 100%; min-height: 140px; resize: vertical; }
   padding: 3px 2px;
   border-bottom: 1px solid var(--line);
   font-size: 9px;
+  height: 24px;
+}
+.table-wrapper.q-bk-wrap table.bk:not(.rot-table) tbody th {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .table-wrapper.q-bk-wrap table.bk:not(.rot-table) tbody th > div,
 .table-wrapper.q-bk-wrap table.bk:not(.rot-table) td > div:not(.bkbtns) {

@@ -403,6 +403,7 @@ class PhoneSlot {
             <button type="button" class="btn sm soft" data-qgen="name">Tạo tên</button>
             <button type="button" class="btn sm soft" data-qgen="phone">Tạo SĐT</button>
             <button type="button" class="btn sm soft" data-qgen="addr">Tạo địa chỉ</button>
+            <button type="button" class="btn sm soft" id="${k}-sideApproveBtn" hidden>Login Approved</button>
           </div>
           <div class="phone-side-box phone-side-nav">
             <button type="button" class="btn sm soft" id="${k}-backBtn">◀ Back</button>
@@ -680,6 +681,7 @@ class PhoneSlot {
     this.el('sideVoucherBtn')?.addEventListener('click', () => this.doSendVoucher());
     this.el('sideWifiBtn')?.addEventListener('click', () => this.cmd('wifi', {}));
     this.el('sideNextAccBtn')?.addEventListener('click', () => selectNextUnusedRegAccount(this));
+    this.el('sideApproveBtn')?.addEventListener('click', () => toggleRegAutoApprove(this));
     setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
 
     this.el('accAuto').addEventListener('change', (e) => { this.el('bkName').disabled = e.target.checked; });
@@ -2360,9 +2362,9 @@ function scrollOverviewRowToMiddle(wrap, tbody, targetRow, smooth = false) {
   if (!wrap || !tbody || !targetRow) return;
   const rows = Array.from(tbody.querySelectorAll('tr')).filter((r) => !r.querySelector('td[colspan]'));
   const idx = rows.indexOf(targetRow);
-  const startIdx = idx > 0 ? Math.min(idx - 1, Math.max(0, rows.length - 3)) : 0;
+  const startIdx = idx > 1 ? Math.min(idx - 2, Math.max(0, rows.length - 5)) : 0;
   const startRow = rows[startIdx] || targetRow;
-  fitRowsScrollWrap(wrap, tbody, null, 3, startRow, () => {
+  fitRowsScrollWrap(wrap, tbody, null, 5, startRow, () => {
     const top = Math.max(0, startRow.offsetTop);
     if (smooth && typeof wrap.scrollTo === 'function') {
       wrap.scrollTo({ top, behavior: 'smooth' });
@@ -2381,10 +2383,10 @@ window.addEventListener('resize', () => {
       const wrap = qTbody?.closest('.q-bk-wrap');
       const curRow = !s._overviewUserScrolled ? qTbody?.querySelector('tr.bk-row-current') : null;
       if (curRow) scrollOverviewRowToMiddle(wrap, qTbody, curRow, false);
-      else fitRowsScrollWrap(wrap, qTbody, null, 3);
-      const hBox = s.el('regHistBox');
-      fitRowsScrollWrap(hBox, hBox?.querySelector('tbody'), hBox?.querySelector('thead'), 5);
+      else fitRowsScrollWrap(wrap, qTbody, null, 5);
     }
+    const cBox = $('centralAccBox');
+    fitRowsScrollWrap(cBox, cBox?.querySelector('tbody'), cBox?.querySelector('thead'), 5);
   }, 120);
 });
 
@@ -3321,6 +3323,23 @@ function syncFloatingRegButtons(slot) {
       pBtn.classList.toggle('is-empty', !hasVal);
       pBtn.classList.toggle('is-todo', hasVal && !isDone);
       pBtn.classList.toggle('is-done', hasVal && isDone);
+    }
+  }
+  const apBtn = slot.el('sideApproveBtn');
+  if (apBtn) {
+    const hasAcc = Boolean(d.username || d.phone);
+    apBtn.hidden = !hasAcc;
+    if (hasAcc) {
+      const apKey = itemId || d.phone || d.username || '';
+      const ap = (slot._autoApprove && slot._autoApprove.key === apKey) ? slot._autoApprove : null;
+      apBtn.disabled = Boolean(ap?.enabling);
+      apBtn.className = ap?.active ? 'btn sm reg-approve-on' : 'btn sm soft';
+      apBtn.textContent = ap?.enabling
+        ? '⏳ Đang bật…'
+        : (ap?.active ? (ap.approvedCount > 0 ? `✓ Auto (${ap.approvedCount})` : '✓ Đang duyệt') : 'Login Approved');
+      apBtn.title = ap?.active
+        ? 'Đã bật xác minh mật khẩu điện tử — tự động phê duyệt mọi yêu cầu đăng nhập (Click để tắt)'
+        : 'Bật xác minh mật khẩu điện tử & tự động phê duyệt yêu cầu đăng nhập';
     }
   }
 }
