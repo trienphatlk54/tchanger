@@ -1741,7 +1741,7 @@ async function syncSpcStToGoogleSheet(opts = {}) {
       const headers = Array.isArray(values[0]) ? [...values[0]] : [];
       let colIdx = headers.findIndex((h) => String(h || '').trim().toUpperCase() === 'SPC_ST');
       if (colIdx === -1) {
-        colIdx = Math.max(7, headers.length);
+        colIdx = Math.max(8, headers.length);
         const colLetter = colIndexToA1(colIdx);
         await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}1`)}?valueInputOption=RAW`, {
           method: 'PUT',
@@ -1936,6 +1936,98 @@ async function syncDoneToGoogleSheet(item = {}) {
     }
   }
   return { saved: false, reason: 'not_configured' };
+}
+
+async function syncCancelF02ToGoogleSheet(item = {}) {
+  const d = item?.data || item || {};
+  const username = String(d.username || '').trim();
+  const phone = String(d.phone || '').trim();
+  const password = String(d.password || '').trim();
+  const accountLine = String(d.accountLine || '').trim();
+  if (!username && !phone && !accountLine) return { saved: false, reason: 'empty_account' };
+  const cancelVal = item.cancelF02 ? String(item.cancelF02Text || 'Hủy/F02/M02').trim() : '';
+
+  const { sheetId, sheetTab } = await resolveTargetGoogleSheet();
+  if (!sheetId) return { saved: false, reason: 'no_sheet' };
+
+  const webhookUrl = getSheetWebhookUrl();
+  if (webhookUrl) {
+    try {
+      const r = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'mark_cancel_f02',
+          sheetId,
+          sheetTab,
+          columnIndex: 7,
+          columnLetter: 'H',
+          value: cancelVal,
+          phone,
+          username,
+          password,
+          accountLine,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false) {
+        return { saved: false, reason: 'webhook_error', msg: j.msg || j.error || `Webhook HTTP ${r.status}` };
+      }
+      return { saved: true, via: 'webhook', column: 'H', row: j.row || null };
+    } catch (e) {
+      return { saved: false, reason: 'webhook_error', msg: e.message };
+    }
+  }
+
+  const sa = loadGoogleServiceAccount();
+  if (sa) {
+    try {
+      const token = await getGoogleSheetsToken(sa);
+      const apiRoot = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}`;
+      const readRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!A:Z`)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      const readJson = await readRes.json().catch(() => ({}));
+      if (!readRes.ok) {
+        return { saved: false, reason: 'sheets_api_error', msg: readJson.error?.message || `Sheets API HTTP ${readRes.status}` };
+      }
+      const values = Array.isArray(readJson.values) ? readJson.values : [];
+      let matchRowNum = -1;
+      for (let i = 1; i < values.length; i++) {
+        const colA = String(values[i]?.[0] || '');
+        if (
+          (accountLine && colA === accountLine) ||
+          (username && colA.includes(`|${username}|`)) ||
+          (phone && colA.includes(`|${phone}|`)) ||
+          (phone && colA.startsWith(`${phone}|`))
+        ) {
+          matchRowNum = i + 1;
+          break;
+        }
+      }
+      if (matchRowNum <= 0) return { saved: false, reason: 'row_not_found' };
+      const putRes = await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!H${matchRowNum}`)}?valueInputOption=RAW`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: [[cancelVal]] }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!putRes.ok) {
+        const pj = await putRes.json().catch(() => ({}));
+        return { saved: false, reason: 'sheets_api_error', msg: pj.error?.message || `Sheets PUT HTTP ${putRes.status}` };
+      }
+      return { saved: true, via: 'sheets_api', column: 'H', row: matchRowNum };
+    } catch (e) {
+      return { saved: false, reason: 'sheets_api_error', msg: e.message };
+    }
+  }
+  return {
+    saved: false,
+    reason: 'missing_credentials',
+    msg: 'Chưa cấu hình GOOGLE_SHEET_WEBHOOK_URL (Apps Script) hoặc GOOGLE_SERVICE_ACCOUNT_JSON để ghi cột H vào Google Sheet',
+  };
 }
 
 function normalizeRotProxy(item) {
@@ -2270,7 +2362,7 @@ const server = http.createServer(async (req, res) => {
       const slotKey = String(body.slotKey || 'n1').trim();
       const id = String(body.id || '').trim();
       const field = String(body.field || '').trim();
-      if (!id || !['username', 'password', 'phone', 'spc_st', 'other', 'done', 'undone'].includes(field)) {
+      if (!id || !['username', 'password', 'phone', 'spc_st', 'other', 'done', 'undone', 'cancel_f02', 'uncancel_f02'].includes(field)) {
         return sendJson(res, 400, { ok: false, msg: 'Tham số không hợp lệ' });
       }
       let found = findRegItemAnywhere(slotKey, id);
@@ -2288,6 +2380,14 @@ const server = http.createServer(async (req, res) => {
         delete found.doneAt;
         delete found.doneTimeStr;
       }
+      if (field === 'cancel_f02') {
+        found.cancelF02 = true;
+        found.cancelF02Text = 'Hủy/F02/M02';
+      }
+      if (field === 'uncancel_f02') {
+        found.cancelF02 = false;
+        delete found.cancelF02Text;
+      }
       if (found.sentUser && found.sentPass) {
         if (!found.doneAt) found.doneAt = Number(body.doneAt) || Date.now();
         if (!found.doneTimeStr) found.doneTimeStr = formatVnDateTime(found.doneAt);
@@ -2300,7 +2400,11 @@ const server = http.createServer(async (req, res) => {
       if (!wasDone && found.sentUser && found.sentPass) {
         sheetDone = await syncDoneToGoogleSheet(found).catch(() => null);
       }
-      return sendJson(res, 200, { ok: true, item: found, sheetDone });
+      let sheetCancel = null;
+      if (field === 'cancel_f02' || field === 'uncancel_f02') {
+        sheetCancel = await syncCancelF02ToGoogleSheet(found).catch(() => null);
+      }
+      return sendJson(res, 200, { ok: true, item: found, sheetDone, sheetCancel });
     }
 
     if (p === '/api/reg-acc/sync-to-sheet' && req.method === 'POST') {
@@ -2335,6 +2439,7 @@ const server = http.createServer(async (req, res) => {
               status: done ? 'DONE' : '',
               doneTimeStr,
               machineStr,
+              cancelF02Str: it.cancelF02 ? String(it.cancelF02Text || 'Hủy/F02/M02').trim() : '',
             };
           });
           const r = await fetch(webhookUrl, {
@@ -2405,13 +2510,15 @@ const server = http.createServer(async (req, res) => {
           const nextE = done ? 'DONE' : '';
           const nextF = done ? String(matched.doneTimeStr || formatVnDateTime(matched.doneAt || matched.updatedAt || Date.now())).trim() : '';
           const nextG = formatMachineLabel(matched);
+          const nextH = matched.cancelF02 ? String(matched.cancelF02Text || 'Hủy/F02/M02').trim() : '';
           const curE = String(row[4] || '').trim();
           const curF = String(row[5] || '').trim();
           const curG = String(row[6] || '').trim();
-          if (curE !== nextE || curF !== nextF || (nextG && curG !== nextG)) {
+          const curH = String(row[7] || '').trim();
+          if (curE !== nextE || curF !== nextF || (nextG && curG !== nextG) || curH !== nextH) {
             dataUpdates.push({
-              range: `${sheetTab}!E${i + 1}:G${i + 1}`,
-              values: [[nextE, nextF, nextG || curG]],
+              range: `${sheetTab}!E${i + 1}:H${i + 1}`,
+              values: [[nextE, nextF, nextG || curG, nextH]],
             });
           }
         }
@@ -2552,6 +2659,7 @@ const server = http.createServer(async (req, res) => {
         const isSheetDone = colE === 'DONE';
         const doneTimeStr = String(cols[5] || '').trim();
         const colG = String(cols[6] || '').trim();
+        const colH = String(cols[7] || '').trim();
         const uKey = username.toLowerCase();
         const existing = existingByUser.get(uKey);
         if (existing) {
@@ -2567,6 +2675,10 @@ const server = http.createServer(async (req, res) => {
           }
           if (colG && !existing.deviceInfo) {
             existing.deviceInfo = { label: colG };
+          }
+          if (colH) {
+            existing.cancelF02 = true;
+            existing.cancelF02Text = colH;
           }
           continue;
         }
@@ -2593,6 +2705,10 @@ const server = http.createServer(async (req, res) => {
           }
           if (doneTimeStr) added.doneTimeStr = doneTimeStr;
           if (colG) added.deviceInfo = { label: colG };
+          if (colH) {
+            added.cancelF02 = true;
+            added.cancelF02Text = colH;
+          }
         }
         imported++;
       }

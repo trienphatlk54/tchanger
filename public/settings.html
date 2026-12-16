@@ -81,11 +81,11 @@
 
     <section class="card" id="sheetWebhookArea" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card-head">
-        <h2>Đồng bộ ngược Google Sheet (Cột E, F, G)</h2>
+        <h2>Đồng bộ ngược Google Sheet (Cột E, F, G, H)</h2>
         <span class="pill" id="sheetWebhookPill">Chưa cấu hình</span>
       </div>
       <div class="small" style="color:var(--muted);">
-        Để ghi ngược <strong>DONE</strong> (cột E), <strong>Time Đặt</strong> (cột F), <strong>Máy đặt</strong> (cột G) và <strong>SPC_ST</strong> về Google Sheet, dán URL Web App của Google Apps Script vào ô dưới (hoặc cấu hình biến môi trường <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> trên Railway).
+        Để ghi ngược <strong>DONE</strong> (cột E), <strong>Time Đặt</strong> (cột F), <strong>Máy đặt</strong> (cột G), <strong>Hủy/F02/M02</strong> (cột H) và <strong>SPC_ST</strong> về Google Sheet, dán URL Web App của Google Apps Script vào ô dưới (hoặc cấu hình biến môi trường <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> trên Railway).
       </div>
       <label class="field-group" style="display:flex;flex-direction:column;gap:4px;">
         <span class="small" style="font-weight:600;">Google Sheet Webhook URL (Apps Script Web App)</span>
@@ -391,16 +391,23 @@
     return -1;
   }
 
-  function writeStatus(rowNum, statusVal, timeVal, machineVal) {
+  function writeStatus(rowNum, statusVal, timeVal, machineVal, cancelF02Val) {
     if (statusVal !== undefined && statusVal !== null) sh.getRange(rowNum, 5).setValue(statusVal);
     if (timeVal !== undefined && timeVal !== null) sh.getRange(rowNum, 6).setValue(timeVal);
     if (machineVal !== undefined && machineVal !== null) sh.getRange(rowNum, 7).setValue(machineVal);
+    if (cancelF02Val !== undefined && cancelF02Val !== null) sh.getRange(rowNum, 8).setValue(cancelF02Val);
   }
 
   if (body.action === 'mark_done') {
     var r = findRow(body.username, body.phone, body.accountLine);
     if (r > 0) writeStatus(r, body.value || 'DONE', body.timeValue || '', body.machineValue || '');
     return ContentService.createTextOutput(JSON.stringify({ ok: r > 0, row: r })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (body.action === 'mark_cancel_f02') {
+    var rc = findRow(body.username, body.phone, body.accountLine);
+    if (rc > 0) sh.getRange(rc, 8).setValue(body.value !== undefined ? body.value : 'Hủy/F02/M02');
+    return ContentService.createTextOutput(JSON.stringify({ ok: rc > 0, row: rc })).setMimeType(ContentService.MimeType.JSON);
   }
 
   if (body.action === 'sync_done_batch') {
@@ -410,7 +417,7 @@
       var it = items[k];
       var r2 = findRow(it.username, it.phone, it.accountLine);
       if (r2 > 0) {
-        writeStatus(r2, it.status || 'DONE', it.doneTimeStr || '', it.machineStr || '');
+        writeStatus(r2, it.status || 'DONE', it.doneTimeStr || '', it.machineStr || '', it.cancelF02Str);
         updated++;
       }
     }
@@ -423,7 +430,7 @@
       var hdr = (values[0] || []).map(function (c) { return String(c || '').trim().toLowerCase(); });
       var colIdx = hdr.indexOf('spc_st');
       if (colIdx < 0) {
-        colIdx = Math.max(7, hdr.length);
+        colIdx = Math.max(8, hdr.length);
         sh.getRange(1, colIdx + 1).setValue('SPC_ST');
       }
       sh.getRange(r3, colIdx + 1).setValue(body.spc_st);

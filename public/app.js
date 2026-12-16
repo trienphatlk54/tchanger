@@ -409,6 +409,9 @@ class PhoneSlot {
           <div class="phone-side-box" id="${k}-sideApproveBox" hidden>
             <button type="button" class="btn sm soft" id="${k}-sideApproveBtn">Login Approved</button>
           </div>
+          <div class="phone-side-box" id="${k}-sideCancelF02Box">
+            <button type="button" class="btn sm soft" id="${k}-sideCancelF02Btn" title="Tick Hủy/F02 cho acc hiện tại và đồng bộ lên Sheet cột H">Hủy/F02/M02</button>
+          </div>
           <div class="phone-side-box phone-side-nav">
             <button type="button" class="btn sm soft" id="${k}-backBtn">◀ Back</button>
             <button type="button" class="btn sm soft" id="${k}-homeBtn">● Home</button>
@@ -695,6 +698,7 @@ class PhoneSlot {
     this.el('sideWifiBtn')?.addEventListener('click', () => this.cmd('wifi', {}));
     this.el('sideNextAccBtn')?.addEventListener('click', () => selectNextUnusedRegAccount(this));
     this.el('sideApproveBtn')?.addEventListener('click', () => toggleRegAutoApprove(this));
+    this.el('sideCancelF02Btn')?.addEventListener('click', () => triggerSlotCancelF02(this));
     setupFloatingGenDrag(this, () => { justDraggedGenAt = Date.now(); });
 
     this.el('accAuto').addEventListener('change', (e) => { this.el('bkName').disabled = e.target.checked; });
@@ -3357,6 +3361,17 @@ function syncFloatingRegButtons(slot) {
         : 'Bật xác minh mật khẩu điện tử & tự động phê duyệt yêu cầu đăng nhập';
     }
   }
+  const cBtn = slot.el('sideCancelF02Btn');
+  if (cBtn) {
+    const curItem = itemId ? (slot.regHistory || []).find((x) => x.id === itemId) : null;
+    const isCancelled = Boolean(curItem?.cancelF02);
+    cBtn.disabled = !itemId;
+    cBtn.className = isCancelled ? 'btn sm bad' : 'btn sm soft';
+    cBtn.textContent = isCancelled ? '✓ Hủy/F02/M02' : 'Hủy/F02/M02';
+    cBtn.title = itemId
+      ? (isCancelled ? 'Đã đánh dấu Hủy/F02/M02 (cột H Sheet) — Click để đồng bộ lại' : 'Tick Hủy/F02 cho acc hiện tại và đồng bộ lên Sheet cột H')
+      : 'Chưa chọn tài khoản';
+  }
 }
 
 function renderRegResult(slot) {
@@ -3491,8 +3506,8 @@ function renderCentralAccountTable() {
   if (!list.length) {
     box.innerHTML = `
       <table class="reg-hist-tbl">
-        <thead><tr><th>Chọn</th><th>Status (0)</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th><th>Xong</th></tr></thead>
-        <tbody><tr><td colspan="8" class="mute small">Chưa có tài khoản nào trên Sheet.</td></tr></tbody>
+        <thead><tr><th>Chọn</th><th>Status (0)</th><th>User</th><th>Pass</th><th>Thời gian</th><th>Thời gian làm</th><th>Máy</th><th>Hủy/F02</th><th>Xong</th></tr></thead>
+        <tbody><tr><td colspan="9" class="mute small">Chưa có tài khoản nào trên Sheet.</td></tr></tbody>
       </table>
     `;
     return;
@@ -3511,6 +3526,7 @@ function renderCentralAccountTable() {
           <th>Thời gian</th>
           <th>Thời gian làm</th>
           <th>Máy</th>
+          <th>Hủy/F02</th>
           <th>Xong</th>
         </tr>
       </thead>
@@ -3548,6 +3564,9 @@ function renderCentralAccountTable() {
               <td class="small mute">${esc(doneTimeDisplay)}</td>
               <td class="small mute reg-hist-cell-trunc" title="${esc(devTxt)}">${esc(devTxt)}</td>
               <td style="text-align:center">
+                <input type="checkbox" data-central-toggle-cancel="${esc(it.id)}" ${it.cancelF02 ? 'checked' : ''} title="${it.cancelF02 ? 'Đã đánh dấu Hủy/F02/M02 (cột H Sheet)' : 'Tick để lưu Hủy/F02/M02 vào cột H Sheet'}" style="cursor:pointer">
+              </td>
+              <td style="text-align:center">
                 <input type="checkbox" data-central-toggle-done="${esc(it.id)}" ${done ? 'checked' : ''} title="${done ? 'Đang ở trạng thái Đã làm (tick lại để chuyển Chưa làm)' : 'Tick để chuyển sang Đã làm'}" style="cursor:pointer">
               </td>
             </tr>
@@ -3556,6 +3575,12 @@ function renderCentralAccountTable() {
       </tbody>
     </table>
   `;
+
+  for (const chk of box.querySelectorAll('[data-central-toggle-cancel]')) {
+    chk.addEventListener('change', () => {
+      toggleCentralItemCancelF02(chk.dataset.centralToggleCancel, chk.checked);
+    });
+  }
 
   for (const chk of box.querySelectorAll('[data-central-toggle-done]')) {
     chk.addEventListener('change', () => {
@@ -4399,6 +4424,52 @@ async function toggleCentralItemDone(itemId, markDone) {
   } catch (e) {
     toast(e.message || 'Không cập nhật được trạng thái', true);
   }
+}
+
+async function toggleCentralItemCancelF02(itemId, markCancel, preferredSlot = null) {
+  const now = Date.now();
+  let targetSlot = preferredSlot || appState.slots.get(appState.activeKey) || Array.from(appState.slots.values())[0];
+  for (const s of appState.slots.values()) {
+    const it = (s.regHistory || []).find((x) => x.id === itemId);
+    if (it) {
+      if (!preferredSlot && s.regSelectedId === itemId) targetSlot = s;
+      it.cancelF02 = Boolean(markCancel);
+      if (markCancel) {
+        it.cancelF02Text = 'Hủy/F02/M02';
+      } else {
+        delete it.cancelF02Text;
+      }
+      it.updatedAt = now;
+      saveSlotRegStoreLocal(s);
+      syncFloatingRegButtons(s);
+    }
+  }
+  renderCentralAccountTable();
+  try {
+    const res = await post('/api/reg-acc/mark-sent', {
+      slotKey: targetSlot?.key || 'n1',
+      id: itemId,
+      field: markCancel ? 'cancel_f02' : 'uncancel_f02',
+    });
+    if (res?.sheetCancel?.saved) {
+      toast(markCancel ? 'Đã tick Hủy/F02/M02 và đồng bộ cột H Sheet' : 'Đã bỏ tick Hủy/F02/M02 và đồng bộ cột H Sheet');
+    } else if (res?.sheetCancel?.msg) {
+      toast(`Đã lưu trên web, nhưng đồng bộ Sheet cột H lỗi: ${res.sheetCancel.msg}`, true);
+    } else {
+      toast(markCancel ? 'Đã tick Hủy/F02/M02' : 'Đã bỏ tick Hủy/F02/M02');
+    }
+  } catch (e) {
+    toast(e.message || 'Không cập nhật được Hủy/F02/M02', true);
+  }
+}
+
+function triggerSlotCancelF02(slot) {
+  const itemId = slot?.regState?.itemId || slot?.regSelectedId || '';
+  if (!itemId) {
+    toast(`[${slot?.label || 'Máy'}] Chưa chọn tài khoản nào`, true);
+    return;
+  }
+  toggleCentralItemCancelF02(itemId, true, slot);
 }
 
 async function importAccountsFromSheet(silent = false) {
