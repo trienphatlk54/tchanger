@@ -220,15 +220,26 @@ function addRegHistoryItem(slotKey, data, sheet = null, jobId = '', apiMeta = {}
     accountLine: data.accountLine || data.line || '',
     timeCreated: data.time_reg || data.timeCreated || apiTime,
   };
+  const enrichedUser = String(enrichedData.username || '').trim().toLowerCase();
+  let dup = null;
+  for (const arr of Object.values(regStore.historyBySlot || {})) {
+    if (!Array.isArray(arr)) continue;
+    const m = arr.find((x) => {
+      if (jobId && x.jobId && x.jobId === jobId) return true;
+      const xd = x.data || {};
+      const xu = String(xd.username || '').trim().toLowerCase();
+      if (enrichedUser && xu && enrichedUser === xu) return true;
+      return Boolean(
+        (enrichedData.phone && xd.phone && enrichedData.phone === xd.phone && enrichedUser === xu) ||
+        (enrichedData.accountLine && xd.accountLine && enrichedData.accountLine === xd.accountLine)
+      );
+    });
+    if (m) {
+      dup = m;
+      break;
+    }
+  }
   const list = Array.isArray(regStore.historyBySlot[slotKey]) ? regStore.historyBySlot[slotKey] : [];
-  const dup = list.find((x) => {
-    if (jobId && x.jobId && x.jobId === jobId) return true;
-    const xd = x.data || {};
-    return Boolean(
-      (enrichedData.phone && xd.phone && enrichedData.phone === xd.phone && enrichedData.username === xd.username) ||
-      (enrichedData.accountLine && xd.accountLine && enrichedData.accountLine === xd.accountLine)
-    );
-  });
   const now = Date.now();
   if (dup) {
     dup.data = { ...enrichedData, ...(dup.data || {}), timeCreated: dup.data?.timeCreated || apiTime };
@@ -615,11 +626,12 @@ function ensureAutoRegLoopWorker() {
 
           if (regStore.autoLoop.autoAddAddress) {
             regStore.autoLoop.phase = 'adding_address';
-            regStore.autoLoop.statusText = 'Đang tự động thêm địa chỉ…';
+            regStore.autoLoop.statusText = 'Đang lấy SPC_ST & thêm địa chỉ…';
             try {
-              const addrRes = await autoCreateShopeeAddress(d);
+              const addrRes = await autoCreateShopeeAddress(d, res.item || null);
               if (addrRes.ok) {
-                accInfo += ` · ✔ ĐC: ${addrRes.name} (${addrRes.recipientPhone})`;
+                const spcTag = addrRes.spcSaved ? ' · ✔ SPC_ST(I)' : '';
+                accInfo += `${spcTag} · ✔ ĐC: ${addrRes.name} (${addrRes.recipientPhone})`;
               } else {
                 accInfo += ` · ⚠ ĐC lỗi: ${addrRes.error || 'Thất bại'}`;
               }
@@ -1604,7 +1616,71 @@ function pickSavedAddressServer() {
   }
   return srvCookAddressFromBase(baseLine) || baseLine;
 }
-async function autoCreateShopeeAddress(d = {}) {
+async function autoCreateShopeeAddress(d = {}, savedItem = null) {
+  let spcSt = String(d.spc_st || '').trim();
+  const rawCookie = String(d.cookie || '').trim();
+  const rawVubelCookie = String(d.cookie_vubel || '').trim();
+  const hasSpcStInCookie = /SPC_ST=[^;]+/i.test(rawCookie) || /SPC_ST=[^;]+/i.test(rawVubelCookie);
+  if (!spcSt && hasSpcStInCookie) {
+    const m = (rawCookie || rawVubelCookie).match(/SPC_ST=([^;\s]+)/i);
+    if (m) spcSt = m[1];
+  }
+
+  let spcSaved = false;
+  if (!spcSt) {
+    const loginPayload = {};
+    const rawLine = String(d.accountLine || d.line || '').trim();
+    if (rawLine) {
+      loginPayload.input = rawLine;
+    } else {
+      if (d.phone) loginPayload.phone = String(d.phone).trim();
+      else if (d.username) loginPayload.username = String(d.username).trim();
+      if (d.password) loginPayload.password = String(d.password);
+      const spcFMatch = rawCookie.match(/SPC_F=([^;\s]+)/i);
+      if (spcFMatch) loginPayload.spc_f = spcFMatch[1];
+    }
+    if (!loginPayload.input && !loginPayload.phone && !loginPayload.username) {
+      return { ok: false, error: 'Thiếu chuỗi tài khoản để đăng nhập lấy SPC_ST' };
+    }
+    const loginUp = await vubelFetch('/shopee/login', 'POST', loginPayload);
+    const lj = loginUp.json || {};
+    if (!loginUp.ok || (lj.ok === false && !lj.need_verify)) {
+      return {
+        ok: false,
+        error: maskBrandText(lj.message || lj.msg || lj.error || `Đăng nhập lấy SPC_ST thất bại (${loginUp.status})`),
+      };
+    }
+    if (lj.need_verify || lj.status === 'verification_required') {
+      return { ok: false, error: 'Cần xác minh đăng nhập (IVS) khi lấy SPC_ST' };
+    }
+    const ld = lj.data || {};
+    spcSt = String(ld.spc_st || '').trim();
+    if (!spcSt && ld.cookie) {
+      const m = String(ld.cookie).match(/SPC_ST=([^;\s]+)/i);
+      if (m) spcSt = m[1];
+    }
+    if (!spcSt) {
+      return { ok: false, error: 'Đăng nhập thành công nhưng không lấy được cookie SPC_ST' };
+    }
+    d.spc_st = spcSt;
+    if (ld.cookie) d.cookie = ld.cookie;
+    if (savedItem && savedItem.data) {
+      savedItem.data.spc_st = spcSt;
+      if (ld.cookie) savedItem.data.cookie = ld.cookie;
+      savedItem.updatedAt = Date.now();
+      persistRegStore();
+    }
+    const spcSync = await syncSpcStToGoogleSheet({
+      phone: d.phone || ld.account?.phone || '',
+      username: d.username || ld.account?.username || '',
+      password: d.password || '',
+      accountLine: rawLine,
+      timeCreated: d.timeCreated || '',
+      spc_st: spcSt,
+    }).catch(() => null);
+    spcSaved = Boolean(spcSync?.saved);
+  }
+
   const name = pickPopularVnNameServer();
   const recipientPhone = generateVnPhone099Server();
   const detail = pickSavedAddressServer();
@@ -1616,27 +1692,22 @@ async function autoCreateShopeeAddress(d = {}) {
     city: 'Phường Phú Thạnh',
     district: '',
     setDefault: true,
+    spc_st: spcSt,
   };
-  if (d.spc_st) body.spc_st = d.spc_st;
-  if (d.cookie) body.cookie = d.cookie;
-  if (d.cookie_vubel) body.cookie_vubel = d.cookie_vubel;
-  if (!d.spc_st && !d.cookie && !d.cookie_vubel) {
-    if (d.phone) body.phone = d.phone;
-    if (d.username) body.username = d.username;
-    if (d.password) body.password = d.password;
-  }
+  if (/SPC_ST=[^;]+/i.test(String(d.cookie || ''))) body.cookie = d.cookie;
   const up = await vubelFetch('/shopee/create-address', 'POST', body);
   const j = up.json || {};
   if (!up.ok || j.ok === false) {
     return {
       ok: false,
+      spcSaved,
       name,
       recipientPhone,
       detail,
       error: maskBrandText(j.message || j.msg || j.error || `HTTP ${up.status}`),
     };
   }
-  return { ok: true, name, recipientPhone, detail, data: j };
+  return { ok: true, spcSaved, name, recipientPhone, detail, data: j };
 }
 
 function getVubelWebToken() {
@@ -1930,6 +2001,8 @@ async function syncSpcStToGoogleSheet(opts = {}) {
           sheetId,
           sheetTab,
           columnName: 'SPC_ST',
+          columnIndex: 8,
+          columnLetter: 'I',
           phone,
           username,
           password,
@@ -1966,7 +2039,7 @@ async function syncSpcStToGoogleSheet(opts = {}) {
       const headers = Array.isArray(values[0]) ? [...values[0]] : [];
       let colIdx = headers.findIndex((h) => String(h || '').trim().toUpperCase() === 'SPC_ST');
       if (colIdx === -1) {
-        colIdx = Math.max(8, headers.length);
+        colIdx = 8;
         const colLetter = colIndexToA1(colIdx);
         await fetch(`${apiRoot}/values/${encodeURIComponent(`${sheetTab}!${colLetter}1`)}?valueInputOption=RAW`, {
           method: 'PUT',

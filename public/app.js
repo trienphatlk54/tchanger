@@ -3060,7 +3060,8 @@ function getCentralRegHistory() {
   for (const list of sources) {
     for (const it of list) {
       if (!it || !it.data) continue;
-      const k = it.id || `${it.data.username || ''}|${it.data.phone || ''}`;
+      const uNorm = String(it.data.username || '').trim().toLowerCase();
+      const k = uNorm || String(it.data.phone || '').trim() || it.id;
       const prev = byKey.get(k);
       if (!prev) {
         byKey.set(k, { ...it });

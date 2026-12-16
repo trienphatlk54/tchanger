@@ -446,8 +446,8 @@
       var hdr = (values[0] || []).map(function (c) { return String(c || '').trim().toLowerCase(); });
       var colIdx = hdr.indexOf('spc_st');
       if (colIdx < 0) {
-        colIdx = Math.max(8, hdr.length);
-        sh.getRange(1, colIdx + 1).setValue('SPC_ST');
+        colIdx = 8;
+        sh.getRange(1, 9).setValue('SPC_ST');
       }
       sh.getRange(r3, colIdx + 1).setValue(body.spc_st);
     }
