@@ -3166,6 +3166,16 @@ function sendRegValToPhone(slot, label, val, fieldKey = '', itemId = '') {
   markRegFieldSent(slot, itemId, fieldKey || 'other');
 }
 
+function getCentralAccSortMode() {
+  const sel = $('centralAccSortMode');
+  if (sel && (sel.value === 'oldest' || sel.value === 'newest')) return sel.value;
+  try {
+    const v = localStorage.getItem('tc-acc-sort-mode');
+    if (v === 'oldest' || v === 'newest') return v;
+  } catch {}
+  return 'newest';
+}
+
 function selectNextUnusedRegAccount(slot) {
   const takenIds = new Set();
   const takenUsers = new Set();
@@ -3176,9 +3186,10 @@ function selectNextUnusedRegAccount(slot) {
       if (u) takenUsers.add(u);
     }
   }
+  const oldestFirst = getCentralAccSortMode() === 'oldest';
   const unused = getCentralRegHistory()
     .filter((it) => !(it.sentUser && it.sentPass) && !it.cancelF02)
-    .sort((a, b) => regItemTimeMs(b) - regItemTimeMs(a));
+    .sort((a, b) => (oldestFirst ? regItemTimeMs(a) - regItemTimeMs(b) : regItemTimeMs(b) - regItemTimeMs(a)));
   if (!unused.length) {
     toast(`[${slot.label}] Không còn acc chưa làm`, true);
     return;
@@ -3515,11 +3526,12 @@ function renderCentralAccountTable() {
   const box = $('centralAccBox');
   const stats = $('centralAccStats');
   if (!box) return;
+  const oldestFirst = getCentralAccSortMode() === 'oldest';
   const list = getCentralRegHistory().sort((a, b) => {
     const da = Boolean(a.sentUser && a.sentPass);
     const db = Boolean(b.sentUser && b.sentPass);
     if (da !== db) return da ? 1 : -1;
-    if (!da) return regItemTimeMs(b) - regItemTimeMs(a);
+    if (!da) return oldestFirst ? regItemTimeMs(a) - regItemTimeMs(b) : regItemTimeMs(b) - regItemTimeMs(a);
     const ta = Number(a.doneAt) || Number(a.updatedAt) || regItemTimeMs(a);
     const tb = Number(b.doneAt) || Number(b.updatedAt) || regItemTimeMs(b);
     return tb - ta;
@@ -4591,6 +4603,16 @@ function bindAutoRegLoopEvents() {
   $('autoRegLoopStopBtn')?.addEventListener('click', () => stopAutoRegLoop());
   $('centralImportSheetBtn')?.addEventListener('click', () => importAccountsFromSheet(false));
   $('centralSyncSheetBtn')?.addEventListener('click', () => syncAccountsToSheet());
+  const sortSel = $('centralAccSortMode');
+  if (sortSel) {
+    sortSel.value = getCentralAccSortMode();
+    sortSel.addEventListener('change', () => {
+      const mode = sortSel.value === 'oldest' ? 'oldest' : 'newest';
+      try { localStorage.setItem('tc-acc-sort-mode', mode); } catch {}
+      renderCentralAccountTable();
+      toast(mode === 'oldest' ? 'Chế độ chọn acc: Thời gian cũ nhất' : 'Chế độ chọn acc: Thời gian mới nhất');
+    });
+  }
   $('autoRegRefreshBtn')?.addEventListener('click', () => loadRegAccount(true));
   $('autoRegProvider')?.addEventListener('change', () => saveAutoRegConfig());
   $('autoRegPlatform')?.addEventListener('change', () => saveAutoRegConfig());
