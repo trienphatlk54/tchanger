@@ -2262,7 +2262,7 @@ async function boot() {
   const grid = $('dualGrid');
   grid.innerHTML = '';
 
-  const nodeList = cfg.nodes?.length ? cfg.nodes : [{ key: 'n1', label: 'Máy 1', deviceId: 23 }];
+  const nodeList = cfg.nodes?.length ? cfg.nodes : [{ key: 'n2', label: 'Máy 2', deviceId: 19 }];
   for (const n of nodeList) {
     const slot = new PhoneSlot(n);
     appState.slots.set(n.key, slot);
@@ -4441,7 +4441,7 @@ async function toggleCentralItemDone(itemId, markDone) {
   renderCentralAccountTable();
   try {
     const res = await post('/api/reg-acc/mark-sent', {
-      slotKey: targetSlot?.key || 'n1',
+      slotKey: targetSlot?.key || 'pool',
       id: itemId,
       field: markDone ? 'done' : 'undone',
       doneAt: markDone ? now : undefined,
@@ -4494,7 +4494,7 @@ async function toggleCentralItemCancelF02(itemId, markCancel, preferredSlot = nu
   renderCentralAccountTable();
   try {
     const res = await post('/api/reg-acc/mark-sent', {
-      slotKey: targetSlot?.key || 'n1',
+      slotKey: targetSlot?.key || 'pool',
       id: itemId,
       field: markCancel ? 'cancel_f02' : 'uncancel_f02',
     });

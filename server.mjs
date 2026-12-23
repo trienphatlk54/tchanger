@@ -988,17 +988,19 @@ class UpstreamNode {
 }
 
 const nodes = new Map();
-nodes.set(
-  'n1',
-  new UpstreamNode({
-    key: 'n1',
-    label: 'Máy 1',
-    baseUrl: process.env.UPSTREAM_BASE || 'https://picloud.accshopee.com',
-    username: process.env.UPSTREAM_USER || '',
-    password: process.env.UPSTREAM_PASS || '',
-    defaultDeviceId: process.env.DEFAULT_DEVICE_ID || 23,
-  })
-);
+if (process.env.ENABLE_NODE1 === 'true') {
+  nodes.set(
+    'n1',
+    new UpstreamNode({
+      key: 'n1',
+      label: 'Máy 1',
+      baseUrl: process.env.UPSTREAM_BASE || 'https://picloud.accshopee.com',
+      username: process.env.UPSTREAM_USER || '',
+      password: process.env.UPSTREAM_PASS || '',
+      defaultDeviceId: process.env.DEFAULT_DEVICE_ID || 23,
+    })
+  );
+}
 if (process.env.UPSTREAM2_BASE) {
   nodes.set(
     'n2',
@@ -2660,7 +2662,7 @@ const server = http.createServer(async (req, res) => {
       const raw = await readRequestBody(req);
       let body = {};
       try { body = JSON.parse(raw.toString('utf8') || '{}'); } catch {}
-      const slotKey = String(body.slotKey || 'n1').trim();
+      const slotKey = String(body.slotKey || Array.from(nodes.keys())[0] || 'pool').trim();
       const id = String(body.id || '').trim();
       const field = String(body.field || '').trim();
       if (!id || !['username', 'password', 'phone', 'spc_st', 'other', 'done', 'undone', 'cancel_f02', 'uncancel_f02'].includes(field)) {
@@ -2949,7 +2951,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const slotKeys = Array.from(nodes.keys());
-      if (!slotKeys.length) slotKeys.push('n1');
+      if (!slotKeys.length) slotKeys.push('pool');
       let imported = 0;
       let updatedDone = 0;
       let rr = 0;
