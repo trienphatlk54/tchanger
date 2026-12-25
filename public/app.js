@@ -3173,7 +3173,7 @@ function getCentralAccSortMode() {
     const v = localStorage.getItem('tc-acc-sort-mode');
     if (v === 'oldest' || v === 'newest') return v;
   } catch {}
-  return 'newest';
+  return 'oldest';
 }
 
 function selectNextUnusedRegAccount(slot) {

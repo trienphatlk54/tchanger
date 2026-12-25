@@ -59,9 +59,9 @@
           <h2 style="margin:0;font-size:15px">Bảng dữ liệu Account</h2>
           <span class="pill" id="centralAccStats">Chưa làm: 0 · Tổng: 0</span>
           <span class="sp"></span>
-          <select id="centralAccSortMode" aria-label="Chế độ chọn acc theo thời gian" title="Sắp xếp & chọn acc tiếp theo theo thời gian mới nhất hoặc cũ nhất" style="height:28px;padding:2px 6px;font-size:11.5px;">
+          <select id="centralAccSortMode" aria-label="Chế độ chọn acc theo thời gian" title="Sắp xếp & chọn acc tiếp theo theo thời gian cũ nhất hoặc mới nhất" style="height:28px;padding:2px 6px;font-size:11.5px;">
+            <option value="oldest" selected>Cũ nhất</option>
             <option value="newest">Mới nhất</option>
-            <option value="oldest">Cũ nhất</option>
           </select>
           <button type="button" class="btn sm ghost" id="centralImportSheetBtn" title="Đồng bộ danh sách từ Google Sheet">↻ Tải từ Sheet</button>
           <button type="button" class="btn sm ghost" id="centralSyncSheetBtn" title="Ghi trạng thái DONE & Thời gian làm (cột E & F) lên Google Sheet">⬆ Đồng bộ tới Sheet</button>
@@ -281,6 +281,6 @@
         .catch(() => {});
     }
   </script>
-  <script src="/app.js?v=76"></script>
+  <script src="/app.js?v=77"></script>
 </body>
 </html>
